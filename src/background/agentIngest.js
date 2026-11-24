@@ -1,7 +1,7 @@
 // ES Module imports
 import { logError } from "@pmu/functions.js";
 import { isPaper, addOrUpdatePaper } from "@pmu/paper.js";
-import { knownPaperPages } from "@pmu/sources/index.js";
+import { knownPaperPages, sourceFromIs } from "@pmu/sources/index.js";
 import { urlToDoi, resolveDoi } from "@pmu/urls.js";
 
 // Agent access ingest (see CONTEXT.md § Agent access): a paper a Paired client adds
@@ -28,6 +28,50 @@ const HIDDEN_KEYS = [
 // operations)
 const WRITABLE_KEYS = ["urlHashToId"];
 
+const ISSUES_URL = "https://github.com/vict0rsch/PaperMemory/issues";
+const SITES_URL = "https://papermemory.org/features/#venues";
+
+// Why an agent's add_paper added no paper: a fixed code (`reason`) and a message that says
+// what happened and what to do next. PaperMemory writes it from the site's name, the HTTP
+// status and the Source's displayName only, never from a page's, an API's or an error's
+// own text: a site writes some, and the agent reads the message
+const FAILURES = {
+    "rate-limited": ({ site }) =>
+        `${site} is rate-limiting PaperMemory (HTTP 429). Wait a minute, then add papers one at a time.`,
+    refused: ({ site, status }) =>
+        `${site} refused PaperMemory's request (HTTP ${status}). Ask the user to open the paper's page in their browser: if PaperMemory saves it, find it with search_papers and attach it with attach_paper.`,
+    "not-found": ({ site }) => `${site} has no such paper (HTTP 404). Check the URL.`,
+    "site-error": ({ site, status }) =>
+        `${site} did not answer${status ? ` (HTTP ${status})` : ""}. Try again later.`,
+    "parse-failed": ({ site }) =>
+        `its parser for ${site} could not read the paper. This is likely a PaperMemory bug: tell the user, who can report it with this URL at ${ISSUES_URL}.`,
+    "write-failed": () =>
+        "it could not be saved. Try once more; if it fails again, tell the user.",
+    "deleted-meanwhile": () =>
+        "it was deleted from the user's Memory while you were adding it. Ask the user before adding it again.",
+    internal: () =>
+        `an unexpected error happened inside PaperMemory. Tell the user; if it keeps happening, they can report it at ${ISSUES_URL}.`,
+};
+const UNSUPPORTED = {
+    "unsupported-url": `PaperMemory cannot read papers from this page. Give the paper's page on a supported site (${SITES_URL}), such as its arXiv or publisher page, or its DOI.`,
+    // a DOI, resolved to a page no Source supports (`resolvedUrl`)
+    "doi-page": `PaperMemory cannot read papers from the page this DOI leads to. Give the paper's page on a supported site (${SITES_URL}), such as its arXiv page.`,
+    "doi-unresolved":
+        "DOI could not be resolved: doi.org does not know it, or could not be reached. Check the DOI, or give the paper's page instead.",
+};
+
+/**
+ * An agent's add that stored no paper, as the agent reads it
+ * @param {string} reason Why: a key of FAILURES
+ * @param {object} [context] {site, status}: the site's name, the HTTP status it answered
+ * @returns {object} {status: "failed", reason, message}
+ */
+export const addFailure = (reason, { site, status } = {}) => ({
+    status: "failed",
+    reason,
+    message: `PaperMemory could not add this paper: ${FAILURES[reason]({ site, status })}`,
+});
+
 /**
  * Add a paper from its URL for a Paired client: the pipeline's first write carries the
  * agent's tags, Project membership and Provenance, which the Memory's queue adds to the
@@ -35,13 +79,15 @@ const WRITABLE_KEYS = ["urlHashToId"];
  * is only attached).
  * @param {object} job {url, tags, provenance, projectHash}: `url` may be a DOI (urlToDoi),
  * whose registered page is added as if it were `url`
- * @returns {Promise<object>} {status, id?, resolvedUrl?, message?}: `stored` (new paper) or
- * `already-present`, with the paper's id; `unsupported-url` if no Source detects the
- * URL (for a DOI, `resolvedUrl`: the page it resolved to), or with `message` if the DOI
- * could not be resolved; `failed` if parsing failed or threw, the write failed, or the
- * stored paper it found was deleted meanwhile
+ * @returns {Promise<object>} {status, id?, resolvedUrl?, reason?, message?}: `stored` (new
+ * paper) or `already-present`, with the paper's id; `unsupported-url` if no Source detects
+ * the URL (for a DOI, `resolvedUrl`: the page it resolved to), or if the DOI could not be
+ * resolved (reason `doi-unresolved`); else `failed` (addFailure), when the Source's site
+ * did not give the paper, its parse failed, the write failed, the stored paper it found
+ * was deleted meanwhile, or anything else went wrong (`internal`)
  */
 export const ingest = async ({ url, tags, provenance, projectHash }) => {
+    let is = {};
     try {
         const doi = urlToDoi(url);
         if (doi) {
@@ -49,14 +95,21 @@ export const ingest = async ({ url, tags, provenance, projectHash }) => {
             if (!url)
                 return {
                     status: "unsupported-url",
-                    message: "DOI could not be resolved",
+                    reason: "doi-unresolved",
+                    message: UNSUPPORTED["doi-unresolved"],
                 };
         }
-        const is = await isPaper(url, true);
+        is = await isPaper(url, true);
         if (!Object.keys(knownPaperPages).some((source) => is[source] === true)) {
+            const reason = "unsupported-url";
             return doi
-                ? { status: "unsupported-url", resolvedUrl: url }
-                : { status: "unsupported-url" };
+                ? {
+                      status: reason,
+                      reason,
+                      message: UNSUPPORTED["doi-page"],
+                      resolvedUrl: url,
+                  }
+                : { status: reason, reason, message: UNSUPPORTED[reason] };
         }
         const r = await addOrUpdatePaper({
             url,
@@ -65,15 +118,20 @@ export const ingest = async ({ url, tags, provenance, projectHash }) => {
             agent: { tags, provenance, projectHash },
             doi,
         });
-        if (!r) return { status: "failed" };
         await r.done;
         const saved = await r.saving;
         // not written, or the stored paper it found was deleted meanwhile: not added
-        if (!saved.ok || saved.result?.missing) return { status: "failed" };
+        if (!saved.ok) return addFailure("write-failed");
+        if (saved.result?.missing) return addFailure("deleted-meanwhile");
         return { status: r.isNew ? "stored" : "already-present", id: r.id };
     } catch (error) {
         logError("[agentIngest]", error);
-        return { status: "failed" };
+        // the Source's reason (sourceError), or its parse failed (makePaper); never the
+        // error's text
+        return addFailure(error?.agentReason ?? "internal", {
+            site: error?.site ?? sourceFromIs(is)?.displayName,
+            status: error?.status,
+        });
     }
 };
 

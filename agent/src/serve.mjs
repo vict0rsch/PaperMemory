@@ -13,7 +13,7 @@ import { z } from "zod";
 import { HOST_VERSION, safeName } from "../host/host.mjs";
 import { writeFileAtomic } from "./fsutil.mjs";
 import { selfheal } from "./install.mjs";
-import { isOlderVersion, listLibraries, negotiate, opError, request, resolveLibrary } from "./libraries.mjs";
+import { isOlderVersion, listLibraries, negotiate, OpError, opError, request, resolveLibrary } from "./libraries.mjs";
 
 const ROOTS_TIMEOUT_MS = 2_000;
 // how long a tool call waits for the user's pairing decision before it answers `pairing-required`
@@ -31,6 +31,15 @@ const MAY_COMPLETE_NOTE =
     "PaperMemory did not finish adding this paper in time, but it may still store it later (with the `review` tag and your reason). Check with search_papers before adding it again.";
 const UPDATE_NOTE =
     "A newer version of PaperMemory's agent tools is available. Tell the user once: run `npx -y papermemory-mcp@latest install`, then restart this agent session.";
+const INTERNAL_ERROR =
+    "internal: an unexpected error happened in PaperMemory's agent tools. Tell the user; if it keeps happening, they can report it at https://github.com/vict0rsch/PaperMemory/issues.";
+
+/** What the agent reads of an error: PaperMemory's code and message, never an unexpected error's own text, which goes to stderr (the client's logs). */
+function errorText(err) {
+    if (err instanceof OpError) return `${err.code}: ${err.message}`;
+    process.stderr.write(`papermemory-mcp: ${err?.stack ?? err}\n`);
+    return INTERNAL_ERROR;
+}
 
 const realOrSelf = (p) => {
     try {
@@ -129,7 +138,8 @@ export async function serve() {
             salt = fs.readFileSync(path.join(os.homedir(), ".papermemory", "salt"));
         } catch (err) {
             if (err.code !== "ENOENT") throw err;
-            throw new Error(
+            throw opError(
+                "not-installed",
                 "PaperMemory's install is incomplete (~/.papermemory/salt is missing): the user must run `npx -y papermemory-mcp@latest install`.",
             );
         }
@@ -316,7 +326,7 @@ export async function serve() {
                 const result = await run(args, await projectFolder);
                 if (result instanceof WithPairing) {
                     const content = [text(JSON.stringify(result.result, null, 2))];
-                    for (const e of result.errors) content.push(text(`${e.code}: ${e.message}`));
+                    for (const e of result.errors) content.push(text(errorText(e)));
                     return { content, isError: true };
                 }
                 if (result instanceof WithNote) {
@@ -326,7 +336,7 @@ export async function serve() {
                 if (result?.status === "timeout-may-complete") content.push(text(MAY_COMPLETE_NOTE));
                 return { content };
             } catch (err) {
-                return { content: [text(err.code ? `${err.code}: ${err.message}` : err.message)], isError: true };
+                return { content: [text(errorText(err))], isError: true };
             }
         });
     }
@@ -416,7 +426,7 @@ export async function serve() {
     opTool("list_tags", "List the library's tags with the number of papers for each.");
     opTool(
         "add_paper",
-        `Add a paper to the user's library from its URL (a paper page PaperMemory supports, such as arXiv or OpenReview). PaperMemory tags it \`review\`, plus your tags and, with a project, the Project tag, and records which agent added it and why. Search before adding (search_papers), so you do not add a paper the user already has. Always give a concrete \`reason\`. ${PROJECT_RULE} ${DATA_RULE}`,
+        `Add a paper to the user's library from its URL (a paper page PaperMemory supports, such as arXiv or OpenReview). PaperMemory tags it \`review\`, plus your tags and, with a project, the Project tag, and records which agent added it and why. Search before adding (search_papers), so you do not add a paper the user already has. Always give a concrete \`reason\`. Add papers one at a time, waiting for each answer. If it answers \`failed\` or \`unsupported-url\`, read the answer's \`reason\` (a code) and \`message\`, and do what the message says (for example, wait after a rate limit) instead of retrying at once. ${PROJECT_RULE} ${DATA_RULE}`,
         {
             url: z
                 .string()

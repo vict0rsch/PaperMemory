@@ -1,4 +1,4 @@
-import { BasePaperSource } from "./base.js";
+import { BasePaperSource, sourceError } from "./base.js";
 import {
     cleanStr,
     dedent,
@@ -87,7 +87,7 @@ export class OpenReviewSource extends BasePaperSource {
         const noteJson = await getOpenReviewNoteJSON(url);
         const forumJson = await getOpenReviewForumJSON(url);
 
-        if (noteJson.status === 403 && noteJson.name === "ForbiddenError") {
+        if (noteJson?.status === 403 && noteJson.name === "ForbiddenError") {
             logError(
                 dedent(`Error parsing OpenReview url ${url}.
             Most likely because this entry is protected and you do not have the rights to access it.
@@ -97,15 +97,19 @@ export class OpenReviewSource extends BasePaperSource {
 
             Try accessing this URL manually to make sure.`),
             );
-            throw Error(noteJson.message);
-        } else if (noteJson.status === 404 && noteJson.name === "NotFoundError") {
+            throw sourceError(noteJson.status);
+        } else if (noteJson?.status === 404 && noteJson.name === "NotFoundError") {
             logError(dedent(`Error parsing OpenReview url ${url}.`));
-            throw Error(noteJson.message);
+            throw sourceError(noteJson.status);
         }
 
+        // any other answer without the paper: e.g. OpenReview asks for a challenge (403
+        // ChallengeRequiredError) or limits requests (429)
+        if (!noteJson?.notes?.length) throw sourceError(noteJson?.status);
         var paper = noteJson.notes[0];
         let isV2 = false;
-        var forum = forumJson.notes;
+        // no forum (its request failed): no decision, the paper still parses
+        var forum = forumJson?.notes ?? [];
 
         ({ isV2, paper } = extractAPIv2ContentValue(paper));
         log("paper", paper);

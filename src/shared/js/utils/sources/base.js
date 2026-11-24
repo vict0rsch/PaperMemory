@@ -53,6 +53,34 @@ export const isOnHost = (url, host, path) => {
     }
 };
 
+/**
+ * The error a Source throws when its site did not give the paper. An agent's add reports
+ * it (agentIngest.js) by its `agentReason`: `rate-limited` (HTTP 429), `refused` (403),
+ * `not-found` (404) or `site-error` (any other status, 0: no answer), in a message
+ * PaperMemory writes from the site's name and the status only, never from a page's or an
+ * API's own text
+ * @param {number} status The HTTP status (0: no answer)
+ * @param {string} [site] e.g. "arXiv"; by default, the Source's displayName
+ * @returns {Error} with `agentReason`, `status` and `site`
+ */
+export const sourceError = (status, site) => {
+    // e.g. read from an API's answer: only an integer is kept
+    if (!Number.isInteger(status)) status = 0;
+    const agentReason =
+        status === 429
+            ? "rate-limited"
+            : status === 403
+              ? "refused"
+              : status === 404
+                ? "not-found"
+                : "site-error";
+    return Object.assign(new Error(`${site ?? "The site"} answered HTTP ${status}`), {
+        agentReason,
+        status,
+        site,
+    });
+};
+
 export class BasePaperSource {
     /** @type {string} matches `paper.source` and `is.{name}` from isPaper() */
     static name = "";

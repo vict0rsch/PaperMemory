@@ -1,10 +1,9 @@
-import { BasePaperSource, isOnHost } from "./base.js";
+import { BasePaperSource, isOnHost, sourceError } from "./base.js";
 import {
     arxivIdFromURL,
     firstNonStopLowercase,
     sendMessageToBackground,
 } from "@pmu/functions.js";
-import { queryAll } from "@pmu/miniquery.js";
 
 export class ArxivSource extends BasePaperSource {
     static name = "arxiv";
@@ -35,26 +34,17 @@ export class ArxivSource extends BasePaperSource {
 
     static async parse(url, _tab, _ctx) {
         const arxivId = arxivIdFromURL(url);
-        const xmlData = await sendMessageToBackground({
-            type: "fetch-arxiv-xml",
+        // from DataCite or arXiv's API, else {status}: why not (background/arxivMeta.js)
+        const meta = await sendMessageToBackground({
+            type: "fetch-arxiv-meta",
             paperId: arxivId,
         });
-        const doc = new DOMParser().parseFromString(
-            xmlData.replaceAll("\n", ""),
-            "text/xml",
-        );
-
-        const authors = queryAll("author name", doc).map((el) => el.innerHTML);
+        if (!meta?.title) throw sourceError(meta?.status, "arXiv");
+        const { title, authors, year } = meta;
         const author = authors.join(" and ");
 
-        const pdfLink = [...doc.getElementsByTagName("link")]
-            .map((l) => l.getAttribute("href"))
-            .filter((h) => h.includes("arxiv.org/pdf/"))[0]
-            .replace(/v\d+(\.pdf)?$/gi, ".pdf");
+        const pdfLink = `https://arxiv.org/pdf/${arxivId.replace("_", "/")}.pdf`;
 
-        let title = doc.querySelector("entry title");
-        title = title?.textContent || title?.innerText || "";
-        const year = doc.querySelector("entry published").innerHTML.slice(0, 4);
         const key =
             authors[0].split(" ").last().toLowerCase() +
             year +

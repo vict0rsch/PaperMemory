@@ -22,16 +22,21 @@ import {
 } from "@pmu/bibtexParser.js";
 import { queryAll, querySelector } from "@pmu/miniquery.js";
 import { readJournalAbbreviations } from "@pmu/state.js";
+import { sourceError } from "@pmu/sources/base.js";
 
 export const flipAuthor = (author) => author.split(", ").reverse().join(" ");
 
 export const flipAndAuthors = (authors) =>
     authors.split(" and ").map(flipAuthor).join(" and ");
 
+// a page's DOM; no answer or an error status throws why (sourceError: an agent's add
+// reports it)
 export const fetchDom = async (url) => {
-    const html = await fetch(url).then((response) =>
-        response.ok ? response.text() : "",
-    );
+    const response = await fetch(url).catch(() => {
+        throw sourceError(0);
+    });
+    if (!response.ok) throw sourceError(response.status);
+    const html = await response.text();
     return new DOMParser().parseFromString(html.replaceAll("\n", ""), "text/html");
 };
 

@@ -173,6 +173,10 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   scripts refuse to run when the variable is set, and zipping refuses a built extension that
   contains the test build's auto-allow, so a test build (which has `nativeMessaging` and
   `notifications` as required permissions and allows every pairing request) cannot be published.
+- **Agent-facing failure text is PaperMemory's own.** A failure reaches the agent as a fixed code
+  and a message PaperMemory writes, with at most an integer HTTP status, a Source's name or ids
+  PaperMemory made: never a page's, an API's or an exception's own text, where a site could write
+  instructions to the agent.
 - **Ownership is a capability, not a claim.** **Provenance** is written by the Memory queue
   only when the pipeline's first write creates the paper. Adding a paper already in the
   Memory (its id, a URL resolving to it, a fuzzy match by title, or a paper another page
@@ -246,7 +250,8 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   initializing state like a content script before each job, and no proxy exists; because a
   context never receives its own runtime messages, Agent access makes the Firefox background
   call its own message handler directly, so Sources that fetch through the background still
-  work. A failure inside ingest reaches the agent only as a generic `failed`. The pipeline
+  work. A failure inside ingest reaches the agent as `failed`, with a `reason` code and a
+  message PaperMemory writes (see *Agent-facing failure text* above). The pipeline
   gains one optional parameter: its first write's operation carries the agent's tags, Project
   membership and Provenance, which the Memory queue applies to the paper as stored
   (Provenance only when that operation creates it; a paper already stored is only attached,

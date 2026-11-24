@@ -201,7 +201,14 @@ export const initPaper = async (paper) => {
     return paper;
 };
 
-export const makePaper = async (is, url, tab = false) => {
+// an agent's add whose Source's parse failed or gave no paper (agentIngest.js)
+const parseFailed = () =>
+    Object.assign(new Error("The Source's parse gave no paper"), {
+        agentReason: "parse-failed",
+    });
+
+// rethrow: for an agent's add, throw why no paper was made (its `agentReason`)
+export const makePaper = async (is, url, tab = false, { rethrow = false } = {}) => {
     let paper;
     let start = performance.now();
     info("Making paper...");
@@ -227,10 +234,13 @@ export const makePaper = async (is, url, tab = false) => {
         if (e.message?.includes("Unknown paper source")) {
             throw e;
         }
+        // the Source's reason (sourceError), else its parse failed
+        if (rethrow) throw e?.agentReason ? e : parseFailed();
         return;
     }
 
     if (typeof paper === "undefined") {
+        if (rethrow) throw parseFailed();
         return;
     }
     const elapsed = (performance.now() - start) / 1000;
@@ -372,7 +382,8 @@ export const addOrUpdatePaper = async ({
         saveOp = { op: "visit", id };
     } else {
         // Or create a new one if it does not
-        let newPaper = await makePaper(is, url, tab);
+        // an agent's add: why parsing failed (agentIngest.js)
+        let newPaper = await makePaper(is, url, tab, { rethrow: !!agent });
         if (!newPaper) {
             return;
         }

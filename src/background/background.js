@@ -34,6 +34,7 @@ import {
     getStoredFiles,
 } from "@pmu/functions.js";
 import { initAgentAccess } from "@pm/background/agentAccess.js";
+import { fetchArxivMeta } from "@pm/background/arxivMeta.js";
 import { createBadge } from "@pm/background/badge.js";
 
 export function initBackground() {
@@ -101,18 +102,24 @@ export function initBackground() {
 
     // Remove DOM-dependent setFaviconCode since it's not needed in service worker
 
+    // OpenReview's JSON answer; a refusal (e.g. 403 ChallengeRequiredError, or a page
+    // that is not JSON) with its HTTP status, which OpenReviewSource.parse reports
+    const fetchOpenReviewAPI = async (api) => {
+        const response = await fetch(api);
+        const json = await response.json().catch(() => ({}));
+        return response.ok ? json : { ...json, status: response.status };
+    };
+
     const fetchOpenReviewNoteJSON = async (url) => {
         const match = url.match(/id=([\w-]+)/);
         if (!match) return;
         const id = match[1];
         const api = `https://api.openreview.net/notes?id=${id}`;
-        let response = await fetch(api);
-        let json = await response.json();
+        let json = await fetchOpenReviewAPI(api);
         if (json["status"] === 404) {
             warn("Note not found in api.openreview.net, trying api2.openreview.net...");
             const api2 = `https://api2.openreview.net/notes?id=${id}`;
-            response = await fetch(api2);
-            json = await response.json();
+            json = await fetchOpenReviewAPI(api2);
         }
         return json;
     };
@@ -122,15 +129,13 @@ export function initBackground() {
         if (!match) return;
         const id = match[1];
         const api = `https://api.openreview.net/notes?forum=${id}`;
-        let response = await fetch(api);
-        let json = await response.json();
-        if (json["status"] === 404 || json["notes"].length === 0) {
+        let json = await fetchOpenReviewAPI(api);
+        if (json["status"] === 404 || !json["notes"]?.length) {
             warn(
                 "Forum not found in api.openreview.net, trying api2.openreview.net...",
             );
             const api2 = `https://api2.openreview.net/notes?forum=${id}`;
-            response = await fetch(api2);
-            json = await response.json();
+            json = await fetchOpenReviewAPI(api2);
         }
         return json;
     };
@@ -324,18 +329,6 @@ export function initBackground() {
         }
     };
 
-    const fetchArxivXML = async (paperId) => {
-        const arxivId = paperId.replace("Arxiv-", "").replace("_", "/");
-        const response = await fetch(
-            "https://export.arxiv.org/api/query?" +
-                new URLSearchParams({ id_list: arxivId }),
-        );
-        if (!response.ok) {
-            throw new Error(`arXiv API responded with ${response.status}`);
-        }
-        return response.text();
-    };
-
     /** The paper's PDF in the downloads (PaperMemoryStore), or null */
     const findStoredPdf = async (id) => {
         const paper = ((await getStorage("papers")) ?? {})[id];
@@ -502,12 +495,14 @@ export function initBackground() {
             tryDBLP(payload.paper, false).then(sendResponse);
         } else if (payload.type === "try-openalex") {
             tryOpenAlex(payload.paper, false).then(sendResponse);
-        } else if (payload.type === "fetch-arxiv-xml") {
-            fetchArxivXML(payload.paperId)
+        } else if (payload.type === "fetch-arxiv-meta") {
+            // {title, authors, year}, else {status}: why not (e.g. 429, arXiv limits
+            // PaperMemory's requests), which the arXiv parse reports
+            fetchArxivMeta(payload.paperId)
                 .then(sendResponse)
                 .catch((e) => {
-                    logError("[fetchArxivXML]", e);
-                    sendResponse("");
+                    logError("[fetchArxivMeta]", e);
+                    sendResponse({ status: 0 });
                 });
         }
         return true;

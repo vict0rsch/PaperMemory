@@ -126,6 +126,30 @@ describe("agentOps.js", () => {
             );
         });
 
+        it("names the argument it refuses", () => {
+            const message = (op, args) => validateArgs(op, args, papers)?.message;
+            expect(message("add_paper", add({ projectKey: "x" }))).toBe(
+                "Unknown argument projectKey (accepted: url, tags, reason, note)",
+            );
+            // not named when it is not a plain name
+            expect(message("add_paper", add({ "<b>x</b>": "x" }))).toBe(
+                "Unknown argument (accepted: url, tags, reason, note)",
+            );
+            expect(message("add_paper", { url: valid.add_paper.url, tags: [] })).toBe(
+                "Missing argument reason",
+            );
+            expect(message("search_papers", { query: "", limit: 0 })).toBe(
+                "Invalid argument limit: an integer from 1 to 50",
+            );
+            const note = "x".repeat(401);
+            expect(message("append_note", { id: longNoteId, text: note })).toBe(
+                "Invalid argument text: the paper's note would exceed 20000 characters",
+            );
+            expect(message("flag_for_deletion", { id: longNoteId, reason: note })).toBe(
+                "Invalid argument reason: the paper's note would exceed 20000 characters",
+            );
+        });
+
         // [case, op, args, expected error code (null: valid)]
         const cases = [
             ["an unknown operation", "drop_library", {}, "unknown-op"],
