@@ -249,24 +249,26 @@ describe("Agent access background", () => {
             const calls = [];
             setLocalBackgroundHandler((payload, sender, sendResponse) => {
                 calls.push({ payload, sender });
-                sendResponse("<feed/>");
+                sendResponse({ status: 429 });
                 return true;
             });
-            expect(await sendMessageToBackground({ type: "fetch-arxiv-xml" })).toBe(
-                "<feed/>",
+            expect(await sendMessageToBackground({ type: "fetch-arxiv-meta" })).toEqual(
+                {
+                    status: 429,
+                },
             );
             expect(calls).toEqual([
-                { payload: { type: "fetch-arxiv-xml" }, sender: { id: "pmid" } },
+                { payload: { type: "fetch-arxiv-meta" }, sender: { id: "pmid" } },
             ]);
             expect(sent).toBeUndefined();
         });
 
         it("sends a runtime message when it is unset", async () => {
             setLocalBackgroundHandler(null);
-            expect(await sendMessageToBackground({ type: "fetch-arxiv-xml" })).toBe(
+            expect(await sendMessageToBackground({ type: "fetch-arxiv-meta" })).toBe(
                 "runtime answer",
             );
-            expect(sent).toEqual({ type: "fetch-arxiv-xml" });
+            expect(sent).toEqual({ type: "fetch-arxiv-meta" });
         });
     });
 
@@ -1149,22 +1151,90 @@ describe("Agent access background", () => {
         it("adds a DOI: unsupported-url answers the page it resolved to, or why it was not resolved", async () => {
             const doi = "10.1080/00000000.2020.1234567";
             const resolvedUrl = `https://www.tandfonline.com/doi/full/${doi}`;
-            ingest = async () => ({ status: "unsupported-url", resolvedUrl });
+            const page = {
+                status: "unsupported-url",
+                reason: "unsupported-url",
+                message:
+                    "PaperMemory cannot read papers from the page this DOI leads to.",
+                resolvedUrl,
+            };
+            ingest = async () => page;
             const args = { url: doi, tags: [], reason: "Why" };
             const unsupported = await request(18, "add_paper", args, auth);
             // the pipeline gets the DOI as given: it resolves it
             expect(ingested.at(-1).url).toBe(doi);
-            expect(unsupported.result).toEqual({
-                status: "unsupported-url",
-                resolvedUrl,
-            });
+            expect(unsupported.result).toEqual(page);
 
-            const message = "DOI could not be resolved";
-            ingest = async () => ({ status: "unsupported-url", message });
+            const unresolved = {
+                status: "unsupported-url",
+                reason: "doi-unresolved",
+                message: "DOI could not be resolved: doi.org does not know it.",
+            };
+            ingest = async () => unresolved;
             const doiArgs = { ...args, url: `doi:${doi}` };
-            const unresolved = await request(18, "add_paper", doiArgs, auth);
+            const answer = await request(18, "add_paper", doiArgs, auth);
             expect(ingested.at(-1).url).toBe(`doi:${doi}`);
-            expect(unresolved.result).toEqual({ status: "unsupported-url", message });
+            expect(answer.result).toEqual(unresolved);
+        });
+
+        it("tells why an add failed, as ingest wrote it; a failure ingest did not explain is internal", async () => {
+            clock += 61000; // a new minute: this client's changes are not limited
+            const failed = {
+                status: "failed",
+                reason: "rate-limited",
+                message:
+                    "PaperMemory could not add this paper: arXiv is rate-limiting PaperMemory (HTTP 429). Wait a minute, then add papers one at a time.",
+            };
+            ingest = async () => failed;
+            const args = { url, tags: [], reason: "Why" };
+            expect((await request(19, "add_paper", args, auth)).result).toEqual(failed);
+            const internal = {
+                status: "failed",
+                reason: "internal",
+                message: expect.stringMatching(
+                    /^PaperMemory could not add this paper: an unexpected error happened inside PaperMemory\. Tell the user/,
+                ),
+            };
+            // an outcome without its reason, or an ingest that threw
+            ingest = async () => ({ status: "failed" });
+            expect((await request(19, "add_paper", args, auth)).result).toEqual(
+                internal,
+            );
+            ingest = async () => {
+                throw new Error("PLANTED");
+            };
+            const thrown = await request(19, "add_paper", args, auth);
+            expect(thrown.result).toEqual(internal);
+            expect(JSON.stringify(thrown)).not.toContain("PLANTED");
+        });
+
+        it("answers write-failed when a change's Memory write fails: the change is not made", async () => {
+            clock += 61000; // a new minute: this client's changes are not limited
+            const { set } = chrome.storage.local;
+            chrome.storage.local.set = (items, cb) => {
+                if (!items.papers) return set(items, cb);
+                chrome.runtime.lastError = { message: "PLANTED quota exceeded" };
+                cb?.();
+                delete chrome.runtime.lastError;
+            };
+            try {
+                const args = { id: paperId, tags: ["failing"] };
+                expect((await request(20, "add_tags", args, auth)).error).toEqual({
+                    code: "write-failed",
+                    message:
+                        "PaperMemory could not save this change. Try once more; if it fails again, tell the user",
+                });
+            } finally {
+                chrome.storage.local.set = set;
+            }
+            expect(storage.papers[paperId].tags).not.toContain("failing");
+        });
+
+        it("answers an operation it does not know unknown-op: the extension is older than the agent tools", async () => {
+            expect((await request(21, "drop_library", {}, auth)).error).toEqual({
+                code: "unknown-op",
+                message: "Unknown operation: update the PaperMemory extension",
+            });
         });
 
         // what the pipeline stores for a new paper: the agent's fields and Provenance, and

@@ -41,7 +41,7 @@ Firefox. WXT's role is purely
 build-time: it wires `src/entrypoints/*` into manifest-declared contexts (background
 worker, content script, and five HTML pages), applies the `@pm` / `@pmu` path
 aliases, and produces per-browser bundles. There is no runtime framework — the code
-is plain ES modules (plus jQuery for the content script's injected page UI).
+is plain ES modules.
 
 ```mermaid
 graph TB
@@ -78,7 +78,7 @@ graph TB
     end
 
     subgraph External["Third-party APIs (called directly)"]
-        Arxiv[(arXiv API)]
+        Arxiv[(DataCite /<br/>arXiv API)]
         OR[(OpenReview API)]
         Gist[(GitHub Gist)]
         Match[(CrossRef / DBLP /<br/>Semantic Scholar /<br/>OpenAlex)]
@@ -197,8 +197,13 @@ port → `agentAccess.js` in the background → operation handlers.
   (`resolveDoi`: the DOI Handle API, `doi.org/api/handles/<doi>?type=URL`, 5 s, http(s)
   only), which is then added as if the agent had given it; the paper keeps the DOI when
   its page gives none (`addOrUpdatePaper`'s `doi`). A DOI that cannot be resolved answers
-  `unsupported-url` with a `message`; one registered to a page no Source supports,
-  `unsupported-url` with that `resolvedUrl`.
+  `unsupported-url` with the reason `doi-unresolved`; one registered to a page no Source
+  supports, `unsupported-url` with that `resolvedUrl`. An add that stores no paper answers
+  why: `failed` with a `reason` code and a `message` PaperMemory writes (`addFailure`),
+  from the Source's `sourceError` (its site's HTTP status), `parse-failed` (what else its
+  parse threw: `makePaper`'s `rethrow`), `write-failed`, `deleted-meanwhile` or
+  `internal`; never a page's or an error's own text. The MCP server likewise shows an
+  error that is not PaperMemory's own (`OpError`) as `internal`.
 - **Options page** ([`src/options/agentAccessUI.js`](src/options/agentAccessUI.js)):
   its "Agent access" section (between Sync and Keyboard shortcuts) holds the Agent
   access toggle (requests the optional `nativeMessaging` and `notifications` permissions
@@ -226,7 +231,7 @@ sequenceDiagram
     B->>B: authorize, validate, enqueue
     B->>I: ingest job (url, tags, provenance, project hash)
     I->>Q: addOrUpdatePaper: merge / visit carrying the agent fields, then patch
-    I-->>B: stored / already-present / failed
+    I-->>B: stored / already-present / failed (reason)
     B->>Q: agent op: "Added by" line (new paper) and note, checked on the paper as stored
     B-->>H: result
     H-->>M: reply
@@ -239,12 +244,24 @@ last-writer-wins.
 
 ### Why the background worker brokers fetches
 
-Several source parsers (`arxiv.js` via `fetch-arxiv-xml`, `openreview` via
+Several source parsers (`arxiv.js` via `fetch-arxiv-meta`, `openreview` via
 `OpenReview*JSON`) and all preprint-matching calls are routed through the worker
 even though `fetch` exists in content scripts. The worker holds `host_permissions:
 ["*://*/*"]`, so it can issue cross-origin requests without being subject to the
 visited page's CSP or CORS posture. Content scripts delegate via
 `sendMessageToBackground({ type: ... })`.
+
+Every arXiv parse, and the PaperMemory block's PDF download for a paper not in the Memory,
+asks the worker for the paper's title, authors and year (`fetch-arxiv-meta`,
+[`background/arxivMeta.js`](src/background/arxivMeta.js)): from DataCite first (every
+arXiv paper has the DOI `10.48550/arXiv.<id>`, registered around its announcement), else
+from arXiv's API, whose terms allow one request every 3 s. Being the one place that asks
+arXiv, the worker paces it for every caller: one request at a time, 3 s apart, and none
+for a minute (or arXiv's `Retry-After`, at most 10 min) after a 429, answered `{status:
+429}` at once meanwhile. Each request has a timeout. It answers `{title, authors, year}`,
+or `{status}` (arXiv's HTTP status, 0 for no answer), from which the parse throws
+`sourceError`. OpenReview's refusals (e.g. a 403 `ChallengeRequiredError`) are answered
+with their HTTP status for the same reason.
 
 ## Core Concepts & Abstractions
 
@@ -267,7 +284,9 @@ plain objects. Each source declares:
   `makePaper`, `addOrUpdatePaper`) before matching, so patterns only ever see the
   paper URL.
 - `matches(url)`, `urlToId(url, ctx)`, `parse(url, tab, ctx)`, plus URL
-  transforms `toAbs` / `toPDF` and venue helpers.
+  transforms `toAbs` / `toPDF` and venue helpers. A parse whose site does not give the
+  paper throws `sourceError(status, site?)` (`base.js`; `fetchDom` does so on an error
+  status or no answer), which an agent's add reports by its HTTP status (Agent access).
 
 All ~32 concrete sources are registered **once** in
 [`sources/index.js`](src/shared/js/utils/sources/index.js)'s `ALL_SOURCES` array.
@@ -399,8 +418,8 @@ fallback. See _Core Concepts_. Source-specific scraping helpers were factored ou
 
 **Location:** [`src/background/background.js`](src/background/background.js)
 (entrypoint wrapper at `src/entrypoints/background.js`). Hosts the message router,
-brokered fetches (arXiv XML, OpenReview notes/forums, Google Scholar, the
-preprint-matching APIs), the toolbar badge (`badge.js`: sync's states
+brokered fetches (arXiv metadata, from DataCite or arXiv's paced API; OpenReview
+notes/forums, Google Scholar, the preprint-matching APIs), the toolbar badge (`badge.js`: sync's states
 `badgeOk/Wait/Error/Clear` shown over the number of pairing requests waiting,
 `setPairingBadge`, which comes back once sync clears its state), keyboard-command handlers (`manualParsing`,
 `downloadPdf`, `defaultAction`), the PDF-title rewriter (`chrome.tabs.onUpdated` +
@@ -511,9 +530,9 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
 3. `is.arxiv` is true → `addOrUpdatePaper({url, is, prefs})`.
 4. `parseIdFromUrl` → `ArxivSource.urlToId` → `Arxiv-2103.12345` (de-dup against
    `titleHashToIds` for an existing published version).
-5. New id → `makePaper` → `ArxivSource.parse`, which asks the **worker** to fetch
-   `export.arxiv.org/api/query` (`fetch-arxiv-xml`), parses the Atom XML into a
-   `paper`, builds a BibTeX entry.
+5. New id → `makePaper` → `ArxivSource.parse`, which asks the **worker** for the
+   paper's title, authors and year (`fetch-arxiv-meta`: DataCite, else
+   `export.arxiv.org/api/query`), and builds the `paper` and its BibTeX entry.
 6. `initPaper` defaults fields, runs `autoTagPaper`, `validatePaper`.
 7. The background saves it (`memoryOp`) → `pushToRemote`.
 8. Async `tryPreprintMatch` queries CrossRef/DBLP/S2/OpenAlex to backfill the
@@ -555,7 +574,7 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
 ## Technical Stack
 
 - **Build:** WXT 0.21 (Vite under the hood), Manifest V3 for Chrome and Manifest V2 for Firefox; a `build:manifestGenerated` hook renames `_execute_action` to `_execute_browser_action` for MV2.
-- **Runtime libs:** jQuery 4 (content script: arXiv API title lookup for downloads), `@octokit/request` (Gist).
+- **Runtime libs:** `@octokit/request` (Gist).
 - **Language:** plain ES modules (`"type": "module"`), JSDoc-typed, no TypeScript;
   `jsconfig.json` + `@pm`/`@pmu` path aliases.
 - **Tooling:** Prettier; Mocha + jsdom + [cloakbrowser](https://github.com/CloakHQ/cloakbrowser)
@@ -563,8 +582,8 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
   suite (unit + headless-browser integration). `npm test` builds Chrome first
   (`pretest`) then runs Mocha. The cloakbrowser binary (~200MB) auto-downloads
   to `~/.cloakbrowser` on first use; CI caches it via `actions/cache`.
-- **External APIs (no project backend):** arXiv, OpenReview, GitHub Gist, CrossRef,
-  DBLP, Semantic Scholar, OpenAlex, Google Scholar, the DOI Handle API (doi.org).
+- **External APIs (no project backend):** arXiv, DataCite, OpenReview, GitHub Gist,
+  CrossRef, DBLP, Semantic Scholar, OpenAlex, Google Scholar, the DOI Handle API (doi.org).
 - **Permissions:** `activeTab`, `storage`, `unlimitedStorage`, `downloads`(+`.open`),
   `scripting`, `alarms`, `offscreen` (Chrome build only), optional `nativeMessaging` and
   `notifications` (requested together when Agent access is turned on; granted at install only in

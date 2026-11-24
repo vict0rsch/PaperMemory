@@ -198,9 +198,12 @@ export const validateArgs = (op, args, papers) => {
         return agentError("bad-args", "Arguments must be an object");
     }
     const accepted = OP_ARGS[op];
-    if (Object.keys(args).some((key) => !accepted.hasOwnProperty(key))) {
+    const unknown = Object.keys(args).find((key) => !accepted.hasOwnProperty(key));
+    if (unknown !== undefined) {
         const names = Object.keys(accepted).join(", ") || "none";
-        return agentError("bad-args", `Unknown argument (accepted: ${names})`);
+        // named only if it is a plain name
+        const name = /^\w{1,64}$/.test(unknown) ? ` ${unknown}` : "";
+        return agentError("bad-args", `Unknown argument${name} (accepted: ${names})`);
     }
     for (const [key, required] of Object.entries(accepted)) {
         if (args[key] === undefined) {
@@ -225,9 +228,10 @@ export const validateArgs = (op, args, papers) => {
                   : null;
         const note = cleaned[args.id].note ?? "";
         if (appended !== null && note.length + (note ? 1 : 0) + appended.length > MAX_NOTE_LENGTH) {
+            const key = op === "append_note" ? "text" : "reason";
             return agentError(
                 "bad-args",
-                `The note would exceed ${MAX_NOTE_LENGTH} characters`,
+                `Invalid argument ${key}: the paper's note would exceed ${MAX_NOTE_LENGTH} characters`,
             );
         }
     }

@@ -26,8 +26,16 @@ function sockDir() {
     return path.join(os.homedir(), ".papermemory", "sock");
 }
 
+/** An error the agent reads as `<code>: <message>` (serve.mjs): PaperMemory's own words, never a system's. */
+export class OpError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.code = code;
+    }
+}
+
 export function opError(code, message) {
-    return Object.assign(new Error(message), { code });
+    return new OpError(code, message);
 }
 
 // One request per connection: connect, write one NDJSON line, read one line.
@@ -72,7 +80,15 @@ function requestOnSocket(sockPath, op, args, auth, { protocol, timeoutMs }) {
             finish(reject, opError(e.code || "internal", e.message || "PaperMemory returned an error"));
         });
         socket.on("error", (err) => finish(reject, err));
-        socket.on("close", () => finish(reject, opError("internal", "connection closed before a reply")));
+        socket.on("close", () =>
+            finish(
+                reject,
+                opError(
+                    "not-connected",
+                    "connection closed before a reply: the browser quit, or Agent access was turned off. Check that the browser is open with Agent access on; a change you asked for may have been made, so check before trying it again",
+                ),
+            ),
+        );
     });
 }
 
@@ -81,7 +97,14 @@ export function request(libraryId, op, args, auth, opts = {}) {
     const timeoutMs =
         opts.timeoutMs ?? (LONG_OPS.has(op) ? LONG_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
     const sockPath = socketPathFor(os.homedir(), libraryId);
-    return requestOnSocket(sockPath, op, args, auth, { protocol: opts.protocol, timeoutMs });
+    return requestOnSocket(sockPath, op, args, auth, { protocol: opts.protocol, timeoutMs }).catch((err) => {
+        // its socket failed (e.g. ECONNREFUSED: the browser quit since it was listed)
+        if (err instanceof OpError) throw err;
+        throw opError(
+            "not-connected",
+            "this PaperMemory library is no longer connected: PaperMemory needs the browser open with Agent access on in its options page (see https://papermemory.org/agents/#troubleshooting)",
+        );
+    });
 }
 
 /** Live Libraries, probed with `hello` (never polled); stale sockets are unlinked (only if still the probed file).
@@ -138,21 +161,22 @@ export async function resolveLibrary(arg = "auto") {
     const labels = libs.map((l) => `${l.label} (${l.libraryId})`).join(", ");
     if (arg === "auto") {
         if (libs.length === 0) {
-            throw new Error(
+            throw opError(
+                "not-connected",
                 "no PaperMemory library is connected: PaperMemory needs a browser open with Agent access on in its options page (see https://papermemory.org/agents/#troubleshooting)",
             );
         }
         if (libs.length > 1) {
-            throw new Error(`several PaperMemory libraries are connected, name one: ${labels}`);
+            throw opError("bad-args", `several PaperMemory libraries are connected, name one: ${labels}`);
         }
         return libs[0];
     }
     const matches = libs.filter((l) => l.libraryId.startsWith(arg));
     if (matches.length === 1) return matches[0];
     if (matches.length === 0) {
-        throw new Error(`no connected PaperMemory library matches "${arg}"; connected: ${labels || "none"}`);
+        throw opError("not-connected", `no connected PaperMemory library matches "${arg}"; connected: ${labels || "none"}`);
     }
-    throw new Error(`"${arg}" matches several PaperMemory libraries: ${labels}`);
+    throw opError("bad-args", `"${arg}" matches several PaperMemory libraries: ${labels}`);
 }
 
 /** Highest protocol version both sides support, or a `protocol-mismatch` error naming the side to update. */

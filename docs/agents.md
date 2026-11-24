@@ -321,6 +321,8 @@ Agents add papers from their page on a site PaperMemory supports, such as arXiv 
 
 Some publishers, such as IEEE Xplore, refuse PaperMemory's requests when the page is not open in a tab: an agent cannot add their papers. Open the paper's page yourself: PaperMemory saves it, and the agent can then attach it to the project.
 
+Agents add papers one at a time. PaperMemory reads an arXiv paper's details from DataCite, which registers arXiv's DOIs, and from arXiv's own API only when DataCite does not have them yet (a paper announced in the last hours), at most once every 3 seconds. When PaperMemory cannot add a paper, its answer says why and what to do (see [Answer codes](#answer-codes)): for example, when arXiv limits its requests, the agent waits a minute.
+
 !!! note "Who added a paper, and why"
 
     When an agent adds a paper that was not in your Memory, PaperMemory appends `Added by <agent>: <reason>` to its note, unless the note has no room left for it (a note holds at most 20,000 characters). It also keeps the agent's name and reason with the paper for agents to read, also after you open or edit it.
@@ -533,11 +535,12 @@ Agents often repeat PaperMemory's messages in their own words. The word before t
 | What you see | Why | What to do |
 | --- | --- | --- |
 | The agent has no PaperMemory tools, or does not know PaperMemory. | The session started before the install, PaperMemory is not registered with this agent, or the tools cannot start. | Start a new session. [Check the install](#check-the-install). If the agent says that PaperMemory failed to start, see `~/.papermemory/logs/wrapper.log`. |
-| `no PaperMemory library is connected` | No browser with Agent access on is connected: the browser is closed, Agent access is off, or it is not connected. | Open the browser, and check that the status says Connected. `~/.papermemory/bin/papermemory-mcp libraries` should list it. |
-| `several PaperMemory libraries are connected, name one: ...` | Agent access is on in more than one browser profile. | Tell the agent which one (see [Several browsers or profiles](#several-browsers-or-profiles)). |
-| `no connected PaperMemory library matches "..."` or `"..." matches several PaperMemory libraries` | The agent named a library that is not connected, or a name that fits several. | Open that browser, or tell the agent a label from the list it shows. |
-| `PaperMemory's install is incomplete (~/.papermemory/salt is missing): ...` | A file of the install is missing. | Run `npx -y papermemory-mcp@latest install`. |
-| `protocol-mismatch: Update the PaperMemory extension` or `unknown-op: Unknown operation` | The extension is too old for the agent tools. | [Update the extension](#in-the-options-page). |
+| `not-connected: no PaperMemory library is connected` | No browser with Agent access on is connected: the browser is closed, Agent access is off, or it is not connected. | Open the browser, and check that the status says Connected. `~/.papermemory/bin/papermemory-mcp libraries` should list it. |
+| `not-connected: this PaperMemory library is no longer connected` or `not-connected: connection closed before a reply` | The browser quit, or Agent access was turned off, during the request. A change the agent asked for may have been made. | Open the browser and check that the status says Connected, then ask the agent to check its change and try again. |
+| `bad-args: several PaperMemory libraries are connected, name one: ...` | Agent access is on in more than one browser profile. | Tell the agent which one (see [Several browsers or profiles](#several-browsers-or-profiles)). |
+| `not-connected: no connected PaperMemory library matches "..."` or `bad-args: "..." matches several PaperMemory libraries` | The agent named a library that is not connected, or a name that fits several. | Open that browser, or tell the agent a label from the list it shows. |
+| `not-installed: PaperMemory's install is incomplete (~/.papermemory/salt is missing): ...` | A file of the install is missing. | Run `npx -y papermemory-mcp@latest install`. |
+| `protocol-mismatch: Update the PaperMemory extension` or `unknown-op: Unknown operation: update the PaperMemory extension` | The extension is too old for the agent tools. | [Update the extension](#in-the-options-page). |
 | ``protocol-mismatch: Run `npx -y papermemory-mcp@latest install` `` | The agent tools are too old for the extension. | Run it, then start a new agent session. |
 | "A newer version of PaperMemory's agent tools is available" | PaperMemory recommends a newer version of the agent tools than this session runs. They still work. Agents say it once per session. | Run `npx -y papermemory-mcp@latest install`, then start a new agent session (see [Update](#update)). |
 | `unauthorized: PaperMemory no longer accepts <agent>: the user must pair it again (...)` | You revoked the agent, or PaperMemory no longer knows it (for example after you reinstalled the extension). | Its next call asks you again (a pairing request appears): allow it, or deny it to keep it out. |
@@ -550,14 +553,42 @@ Agents often repeat PaperMemory's messages in their own words. The word before t
 | `busy: PaperMemory has too many changes waiting: try again later` or `busy: PaperMemory was busy with other changes: try again later` | Agents asked for many changes at once. | Wait a little, then try again. |
 | `timeout: PaperMemory did not answer ... in time` or `timeout: PaperMemory did not finish this change in time` | The browser took too long, for example because it was busy or the Mac was asleep. | Try again. If it keeps happening, check the status in the options page, or restart the browser. |
 | `timeout-may-complete`, with "PaperMemory did not finish adding this paper in time, but it may still store it later" | Adding the paper took more than 90 seconds. It may still appear. | Ask the agent to search for it before adding it again. |
-| `failed`, with "PaperMemory could not add this paper" | PaperMemory could not read the paper's page: the site was down or refused, or its page changed. OpenReview sometimes refuses automated requests and asks for a challenge instead; IEEE Xplore refuses requests for pages that are not open in a tab. | Try again later, or give the agent another page of the same paper, such as its arXiv page. For OpenReview or IEEE Xplore, open the page yourself: if PaperMemory saves it, ask the agent to attach it to the project. |
-| `unsupported-url` | The link is not a paper page on a site PaperMemory supports. For a DOI, the answer gives the page the DOI leads to (`resolvedUrl`), or says `DOI could not be resolved`: doi.org does not know the DOI, or could not be reached. | Give the agent the paper's page on a [supported site](features.md#venues). |
+| `failed`, with a `reason` and "PaperMemory could not add this paper: ..." | PaperMemory did not add the paper. The `reason` says why (see [Answer codes](#answer-codes)): for example, the site limited (`rate-limited`) or refused (`refused`) PaperMemory's requests, or PaperMemory could not read its page (`parse-failed`). OpenReview sometimes refuses automated requests and asks for a challenge instead; IEEE Xplore refuses requests for pages that are not open in a tab. | The agent does what the message says. For a refused request, open the paper's page yourself: if PaperMemory saves it, ask the agent to attach it to the project. For `parse-failed`, [open an issue](https://github.com/vict0rsch/PaperMemory/issues) with the paper's URL. |
+| `unsupported-url` | The link is not a paper page on a site PaperMemory supports. For a DOI, the answer gives the page the DOI leads to (`resolvedUrl`), or its `reason` is `doi-unresolved`, with "DOI could not be resolved": doi.org does not know the DOI, or could not be reached. | Give the agent the paper's page on a [supported site](features.md#venues). |
 | `not-own-addition: You did not add this paper in this project: use flag_for_deletion` | The agent may not delete this paper (see [Deleting papers](#deleting-papers)). | Nothing: the agent flags it, and you delete it yourself. |
 | `no-project: This session has no Project: see get_project` | The agent works without a project (see [Folders without a project](#folders-without-a-project)). | Start the agent from your project folder. |
 | `not-found: No paper has this id` | The paper is no longer in your Memory, or the agent used a wrong id. | Ask the agent to search again. |
-| `bad-args: ...` | The agent sent something PaperMemory refuses, such as a tag containing `proj-`, or a text that is too long. The message says which rule. | The agent usually fixes it by itself. |
+| `bad-args: ...` | The agent sent something PaperMemory refuses, such as a tag containing `proj-`, or a text that is too long. The message names the argument and the rule. | The agent usually fixes it by itself. |
 | `too-large: The BibTeX export exceeds 900000 bytes` or `too-large: The answer exceeds 1 MiB` | Too much to send at once. | Export the project's tag from the options page: Import & export → Export by tag. |
-| `internal: ...`, such as `PaperMemory could not complete this operation` or `connection closed before a reply` | Something unexpected happened, or the browser closed during the request. | Try again. If it keeps happening, [open an issue](https://github.com/vict0rsch/PaperMemory/issues). |
+| `write-failed: PaperMemory could not save this change. ...` | PaperMemory could not write to the browser's storage. The change was not made. | Ask the agent to try again. If it keeps happening, restart the browser. |
+| `internal: ...`, such as `PaperMemory could not complete this operation: an unexpected error happened inside PaperMemory. ...` or `an unexpected error happened in PaperMemory's agent tools. ...` | Something unexpected happened. | Try again. If it keeps happening, [open an issue](https://github.com/vict0rsch/PaperMemory/issues). For the agent tools, your agent's MCP logs have the details. |
+
+### Answer codes
+
+An answer that is not a success carries a code: the word before the colon in an error, or the `reason` of an `add_paper` answer whose `status` is `failed` or `unsupported-url`. Its message is always PaperMemory's own, never text from a website, and says what the agent should do next.
+
+| Code | Meaning | What the agent does |
+| --- | --- | --- |
+| `rate-limited` | The paper's site limits PaperMemory's requests (HTTP 429), as arXiv does when papers are added too fast. As an error: the agent made 30 changes in the last minute, or you denied a pairing request less than a minute ago. | Waits a minute, then goes on one paper at a time. After a Deny, asks you first. |
+| `refused` | The paper's site refused PaperMemory's request (HTTP 403): a bot check, or OpenReview asking for a challenge. | Asks you to open the paper's page; if PaperMemory saves it, finds it and attaches it to the project. |
+| `not-found` | The paper's site has no such paper (HTTP 404). As an error: no paper in your Memory has this id. | Checks the URL, or searches again. |
+| `site-error` | The paper's site did not answer, or answered another error. | Tries again later. |
+| `parse-failed` | PaperMemory got the paper's page but could not read it: most likely the site changed and PaperMemory needs a fix. | Tells you, with the paper's URL for an issue. |
+| `unsupported-url` | No supported site has this page (for a DOI, `resolvedUrl` is the page it leads to). | Asks for the paper's page on a [supported site](features.md#venues), or its DOI. |
+| `doi-unresolved` | doi.org does not know the DOI, or could not be reached. | Checks the DOI, or asks for the paper's page. |
+| `write-failed` | PaperMemory could not save the paper or the change. | Tries once more, then tells you. |
+| `deleted-meanwhile` | The paper was deleted while the agent was adding it. | Asks you before adding it again. |
+| `internal` | An unexpected error in PaperMemory or its agent tools. | Tells you. |
+| `bad-args` | PaperMemory refuses an argument; the message names it and the rule. Also: several libraries are connected and the agent named none, or a name that fits several. | Fixes its call, or asks you which library. |
+| `busy` | Too many changes or pairing requests are waiting. | Tries again later, or asks you to answer the pairing requests. |
+| `timeout` | PaperMemory did not answer, or did not finish the change, in time. | Tries again. |
+| `pairing-required`, `denied`, `unauthorized` | You have not allowed the agent yet, denied it, or revoked it. | Relays the message and waits for you (see [Allow the agent](#allow-the-agent)). |
+| `disabled` | Agent access was turned off during the change. | Asks you to turn it back on. |
+| `not-connected` | No library is connected (or not the one the agent named), or its browser quit during the request. | Asks you to open the browser with Agent access on. |
+| `not-installed`, `protocol-mismatch`, `unknown-op` | The agent tools' install is incomplete, or the extension and the agent tools need an update. | Tells you the command or the update the message names. |
+| `no-project` | The session has no project. | Tells you why (`get_project`). |
+| `not-own-addition` | The agent may not delete this paper. | Flags it for deletion instead. |
+| `too-large` | The answer is too large. | Asks you to export from the options page. |
 
 ## Syncing with a Gist
 

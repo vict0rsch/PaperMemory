@@ -2,7 +2,8 @@
 // the PaperMemory block in arXiv's column (no forced column widths, rows gated by the prefs,
 // Code link checked and opened in a new tab), the notices (Saved + Undo through the
 // background, BibTeX copied), "Add to Memory" when automatic recording is off, and the
-// "Couldn’t save this paper" notice with Try again. Needs the network (arxiv.org).
+// "Couldn’t save this paper" notice with Try again. Needs the network (arxiv.org, and
+// DataCite for the paper's metadata).
 import { expect } from "expect";
 import {
     findExtensionId,
@@ -18,6 +19,11 @@ import path from "path";
 const { headless } = loadConfig();
 const ABS = "https://arxiv.org/abs/1706.03762";
 const ID = "Arxiv-1706.03762";
+// where the background asks for an arXiv paper's metadata: DataCite, else arXiv's API
+const ARXIV_METADATA = [
+    { urlPattern: "*api.datacite.org*" },
+    { urlPattern: "*export.arxiv.org*" },
+];
 
 describe("Content script on arXiv", function () {
     let browser, ext, page, worker;
@@ -327,9 +333,8 @@ describe("Content script on arXiv", function () {
 
     it("a failed metadata-only read (recording off) ends the loading notice", async function () {
         await reset({ checkNoAuto: true });
-        await worker.send("Fetch.enable", {
-            patterns: [{ urlPattern: "*export.arxiv.org*" }],
-        });
+        // the background's requests for arXiv's metadata fail (DataCite, then arXiv)
+        await worker.send("Fetch.enable", { patterns: ARXIV_METADATA });
         const fail = ({ requestId }) =>
             worker
                 .send("Fetch.failRequest", { requestId, errorReason: "Failed" })
@@ -353,10 +358,8 @@ describe("Content script on arXiv", function () {
 
     it("a failed read shows Couldn’t save this paper; Try again reads it again", async function () {
         await reset();
-        // the background's arXiv API requests fail
-        await worker.send("Fetch.enable", {
-            patterns: [{ urlPattern: "*export.arxiv.org*" }],
-        });
+        // the background's requests for arXiv's metadata fail (DataCite, then arXiv)
+        await worker.send("Fetch.enable", { patterns: ARXIV_METADATA });
         const fail = ({ requestId }) =>
             worker
                 .send("Fetch.failRequest", { requestId, errorReason: "Failed" })

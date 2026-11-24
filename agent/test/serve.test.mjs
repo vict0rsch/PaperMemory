@@ -120,13 +120,14 @@ async function startServe({ home, cwd, roots, oneChunk = false, nodeArgs = [] })
         tools,
         call: async (name, args = {}) => (await rpc("tools/call", { name, arguments: args })).result,
         rootsRequests: () => rootsRequests,
-        // Ends the session; asserts stdout carried JSON-RPC only and nothing went to stderr.
-        close: async () => {
+        // Ends the session; asserts stdout carried JSON-RPC only and nothing went to stderr (or what `stderr` matches).
+        close: async ({ stderr: expected } = {}) => {
             const exited = new Promise((resolve) => child.on("exit", resolve));
             child.stdin.end();
             assert.equal(await exited, 0);
             assert.deepEqual(stray, []);
-            assert.equal(stderr, "");
+            if (expected) assert.match(stderr, expected);
+            else assert.equal(stderr, "");
         },
     };
 }
@@ -779,4 +780,74 @@ test("no update note when the Library recommends these agent tools, older ones o
         }
         await s.close();
     }
+});
+
+test("PaperMemory's answers reach the agent unchanged: add_paper's reason and message, every tool's error code", async () => {
+    const home = installedHome();
+    const failed = {
+        status: "failed",
+        reason: "rate-limited",
+        message:
+            "PaperMemory could not add this paper: arXiv is rate-limiting PaperMemory (HTTP 429). Wait a minute, then add papers one at a time.",
+    };
+    const unresolved = {
+        status: "unsupported-url",
+        reason: "doi-unresolved",
+        message: "DOI could not be resolved: doi.org does not know it, or could not be reached.",
+    };
+    const writeFailed = {
+        code: "write-failed",
+        message: "PaperMemory could not save this change. Try once more; if it fails again, tell the user",
+    };
+    let added = failed;
+    const ok = (result) => ({ ok: true, result });
+    // every op but add_paper answers an error
+    const toolArgs = {
+        search_papers: { query: "x" },
+        get_paper: { id: "x" },
+        list_tags: {},
+        attach_paper: { id: "x" },
+        list_project_papers: {},
+        export_bibtex: {},
+        add_tags: { id: "x", tags: ["t"] },
+        append_note: { id: "x", text: "y" },
+        flag_for_deletion: { id: "x", reason: "y" },
+        delete_paper: { id: "x" },
+    };
+    await fakeLibrary(home, {
+        pair: () => ok({ clientId: "client-1", secret: "test-secret-1" }),
+        get_project_info: () => ok({ label: null }),
+        add_paper: () => ok(added),
+        ...Object.fromEntries(Object.keys(toolArgs).map((op) => [op, () => ({ ok: false, error: writeFailed })])),
+    });
+    const [demo] = projectDirs("demo-project");
+    const s = await startServe({ home, cwd: demo });
+
+    const args = { url: "https://arxiv.org/abs/1706.03762", tags: [], reason: "Cited in the introduction" };
+    assert.deepEqual(json(await s.call("add_paper", args)), failed);
+    added = unresolved;
+    assert.deepEqual(json(await s.call("add_paper", { ...args, url: "doi:10.1000/x" })), unresolved);
+    for (const [tool, toolArg] of [...Object.entries(toolArgs), ["connect", {}]]) {
+        const r = await s.call(tool, toolArg);
+        assert.equal(r.isError, true, tool);
+        assert.equal(r.content[0].text, `write-failed: ${writeFailed.message}`, tool);
+    }
+    await s.close();
+});
+
+test("an unexpected error reaches the agent as internal, never with its own text (stderr has it)", async () => {
+    const home = installedHome();
+    await readyLibrary(home);
+    // a damaged credential file: JSON.parse would quote it
+    fs.mkdirSync(path.dirname(credentialPath(home)), { recursive: true });
+    fs.writeFileSync(credentialPath(home), '{"secret": PLANTED}');
+    const [demo] = projectDirs("demo-project");
+    const s = await startServe({ home, cwd: demo });
+    const r = await s.call("search_papers", { query: "x" });
+    assert.equal(r.isError, true);
+    assert.equal(
+        r.content[0].text,
+        "internal: an unexpected error happened in PaperMemory's agent tools. Tell the user; if it keeps happening, they can report it at https://github.com/vict0rsch/PaperMemory/issues.",
+    );
+    await s.close({ stderr: /^papermemory-mcp: SyntaxError/ });
 });

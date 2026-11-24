@@ -53,7 +53,7 @@ Firefox; Brave, Edge and Chromium host manifests are written best-effort and are
 - `research/spike-findings.md`, ADR 0002, `CONTEXT.md` § Agent access.
 - `src/background/background.js` (`initBackground`, local `pushSyncPapers`, the inline
   `chrome.runtime.onMessage` router callback and its `sender.id` guard, the `writeSync`,
-  `fetch-arxiv-xml` and `OpenReview*JSON` handlers).
+  `fetch-arxiv-meta` and `OpenReview*JSON` handlers).
 - `src/shared/js/utils/paper.js` (`isPaper(url, noStored)`, `addOrUpdatePaper`: `isNew`,
   `updatePaperVisits`, the two `state.papers[paper.id] = paper` writes, the
   `chrome.storage.local.set` callback ending with `contentScriptCallbacks["done"]`, the
@@ -115,7 +115,7 @@ arguments. `projectKey` and `projectFolderName` are absent when the server has n
 | `search_papers` | `{query, limit 1–50 (20), offset ≥ 0}` | `{total, papers:[Summary]}` |
 | `get_paper` | `{id}` | `Summary` + `bibtex`, `note` |
 | `list_tags` | — | `{tags:[{tag, count}]}` |
-| `add_paper` | `{url, tags[], reason, note?}`; `url` may be a DOI (a doi.org URL, `doi:…` or a bare `10.…`), resolved to the page it is registered to (DOI Handle API) and added as that page | `{status, id?, paper?, resolvedUrl?, message?}`; `status` ∈ `stored`, `already-present`, `unsupported-url`, `failed`, `timeout-may-complete`; for a DOI, `unsupported-url` carries `resolvedUrl` (no Source supports that page) or `message` (the DOI could not be resolved); `failed` carries `message` |
+| `add_paper` | `{url, tags[], reason, note?}`; `url` may be a DOI (a doi.org URL, `doi:…` or a bare `10.…`), resolved to the page it is registered to (DOI Handle API) and added as that page | `{status, id?, paper?, resolvedUrl?, reason?, message?}`; `status` ∈ `stored`, `already-present`, `unsupported-url`, `failed`, `timeout-may-complete`; `unsupported-url` and `failed` carry `reason` (a code: `unsupported-url`, `doi-unresolved`; `rate-limited`, `refused`, `not-found`, `site-error`, `parse-failed`, `write-failed`, `deleted-meanwhile`, `internal`) and `message`; for a DOI, `unsupported-url` carries `resolvedUrl` (no Source supports that page) or the reason `doi-unresolved` |
 | `get_project_info` | — | `{label, tag, paperCount}`, or `{label:null}` before the Project's first add/attach (needs a Project; strictly read-only, never updates the label) |
 | `attach_paper` | `{id}` | `Summary` (needs a Project) |
 | `list_project_papers` | `{limit 1–50 (20), offset ≥ 0}` | `{total, papers:[Summary]}` (needs a Project) |
@@ -129,7 +129,10 @@ arguments. `projectKey` and `projectFolderName` are absent when the server has n
 provenance?: {clientName, addedAt, reason, projectLabel?, releasedAt?}}` — never ids or hashes
 from Provenance. Errors `{code, message}`, `code` ∈ `unauthorized`, `disabled`, `denied`, `timeout`,
 `bad-args`, `not-found`, `not-own-addition`, `no-project`, `too-large`, `unsupported-url`,
-`rate-limited`, `busy`, `unknown-op`, `protocol-mismatch`, `internal`.
+`rate-limited`, `busy`, `unknown-op`, `protocol-mismatch`, `write-failed`, `internal`. The MCP
+server adds its own: `pairing-required`, `not-connected` (no Library, or its connection closed),
+`not-installed` (no salt), `bad-args` (no or an ambiguous `library`) and `internal` (an
+unexpected error, whose text goes to stderr only). Every message is PaperMemory's own text.
 
 **Pairing and `connect` (MCP server).** Any first PaperMemory call (`get_project` too, and
 `list_libraries` when exactly one Library is connected) sends `pair` and waits ≤ 2 s, then answers `pairing-required` (MCP side
@@ -396,7 +399,7 @@ addOrUpdatePaper({url, is, store:true, agent:{tags, provenance, projectHash}})`;
 `failed`; `await r.done`; return `stored` if `r.isNew`, else `already-present`, with `r.id`.
 Also export the pure `filterStorageRequest(op, keysOrItems)` used below.
 - Local background handler (needed on Firefox): Sources fetch through
-  `sendMessageToBackground` (e.g. `fetch-arxiv-xml`, `OpenReviewNoteJSON`, the `try-*`
+  `sendMessageToBackground` (e.g. `fetch-arxiv-meta`, `OpenReviewNoteJSON`, the `try-*`
   preprint matchers), and a context never receives its own `runtime.sendMessage`. In
   `background.js`, move the inline `chrome.runtime.onMessage` callback into a named function
   `handleBackgroundMessage(payload, sender, sendResponse)` inside `initBackground`, register
@@ -409,8 +412,9 @@ Also export the pure `filterStorageRequest(op, keysOrItems)` used below.
 - Firefox (no `chrome.offscreen`; MV2 persistent background page with a DOM): `ingest` runs
   directly in the background page, after `await initState({isContentScript: true, print:
   false})` before each job (the background only runs `initState()` in the `downloadPdf` command path, `src/background/background.js:475`, so Firefox ingest must run it itself).
-- A throw inside `ingest` maps to `failed` with the generic message "PaperMemory could not
-  add this paper"; no stack reaches the agent.
+- A failure inside `ingest` maps to `failed` with a `reason` code and a message PaperMemory
+  writes (`addFailure`): the Source's (`sourceError`: HTTP status), `parse-failed`,
+  `write-failed`, `deleted-meanwhile` or `internal`; no error text or stack reaches the agent.
 - Chrome: unlisted entrypoint `src/entrypoints/agentIngest/` (`index.html`, `main.js`, like
   `fullMemory`). `main.js` installs a `chrome.storage.local` shim (`get`/`set`, promise and
   callback forms) forwarding `{type:"agent-storage", op, keys|items}` to the background, runs
@@ -437,7 +441,7 @@ Also export the pure `filterStorageRequest(op, keysOrItems)` used below.
 Verify: root `npm run build:chrome` → `dist/chrome-mv3/agentIngest.html` exists; a root
 mocha test of `filterStorageRequest` shows `syncPAT` reported absent and a `prefs` write
 dropped with the callback path taken; a root mocha test sets a fake handler with
-`setLocalBackgroundHandler`, calls `sendMessageToBackground({type:"fetch-arxiv-xml"})`, gets
+`setLocalBackgroundHandler`, calls `sendMessageToBackground({type:"fetch-arxiv-meta"})`, gets
 the handler's response, and with it unset (`null`) falls back to `chrome.runtime.sendMessage`.
 Firefox parsing of arXiv and OpenReview through this path is asserted in Step 14.
 

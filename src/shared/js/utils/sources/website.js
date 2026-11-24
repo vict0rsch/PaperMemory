@@ -23,9 +23,12 @@ export class WebsiteSource extends BasePaperSource {
 
     static async parse(_url, tab) {
         const url = tab.url;
-        const dom = await fetchDom(url);
+        // a page that answers PaperMemory with an error status: its tab's title only
+        const dom = await fetchDom(url).catch((e) => {
+            if (!e.status) throw e;
+        });
         const og = Object.fromEntries(
-            [...dom.querySelectorAll("meta")]
+            [...(dom?.querySelectorAll("meta") ?? [])]
                 .filter((m) => m.getAttribute("property"))
                 .filter((m) => m.getAttribute("property").startsWith("og:"))
                 .map((m) => [

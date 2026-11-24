@@ -112,6 +112,31 @@ test("a socket replaced between probe and unlink survives", async () => {
     assert.ok(fs.lstatSync(sockPath).isSocket(), "the new socket must not be unlinked");
 });
 
+test("errors carry their code; a socket that fails or closes is not-connected, never the system's own text", async () => {
+    const home = tempHome();
+    const code = (expected, message) => (e) => e.code === expected && message.test(e.message);
+    await assert.rejects(resolveLibrary("auto"), code("not-connected", /^no PaperMemory library is connected/));
+    await fakeLibrary(home, ID_A, "Chrome · aaaaaa");
+    await fakeLibrary(home, ID_B, "Firefox · bbbbbb");
+    await assert.rejects(resolveLibrary("auto"), code("bad-args", /^several PaperMemory libraries are connected, name one: /));
+    await assert.rejects(resolveLibrary(""), code("bad-args", /matches several PaperMemory libraries/));
+    await assert.rejects(resolveLibrary("zzzz"), code("not-connected", /^no connected PaperMemory library matches/));
+    // no socket (the browser quit since it was listed)
+    const ID_C = "cccccccc-0000-4000-8000-000000000003";
+    await assert.rejects(
+        request(ID_C, "list_tags", {}, null, { protocol: 1 }),
+        (e) => e.code === "not-connected" && /no longer connected/.test(e.message) && !/ENOENT|ECONNREFUSED/.test(e.message),
+    );
+    // a connection closed without an answer
+    const closing = net.createServer((socket) => socket.on("data", () => socket.destroy()));
+    servers.push(closing);
+    await new Promise((resolve) => closing.listen(socketPathFor(home, ID_C), resolve));
+    await assert.rejects(
+        request(ID_C, "list_tags", {}, null, { protocol: 1 }),
+        code("not-connected", /^connection closed before a reply: /),
+    );
+});
+
 test("negotiation picks the common version or names the side to update", () => {
     assert.equal(negotiate({ protocolMin: 1, protocolMax: 1 }), 1);
     assert.equal(negotiate({ protocolMin: 1, protocolMax: 3 }), 1);

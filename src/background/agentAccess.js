@@ -29,7 +29,11 @@ import {
     cleanClientName,
     sha256Hex,
 } from "@pmu/agentOps.js";
-import { ingest, filterStorageRequest } from "@pm/background/agentIngest.js";
+import {
+    ingest,
+    filterStorageRequest,
+    addFailure,
+} from "@pm/background/agentIngest.js";
 
 // Agent access in the background (see CONTEXT.md § Agent access and ADR 0002): the
 // connection to the Native host, pairing, authorization and the operations. Changes
@@ -61,7 +65,6 @@ const JOB_RUN_DEADLINE_MS = 90000;
 const INGEST_READY_TIMEOUT_MS = 10000;
 // Agent session ids and Project keys: 32 bytes, in hex
 const HEX_64 = /^[0-9a-f]{64}$/;
-const FAILED_MESSAGE = "PaperMemory could not add this paper";
 const PROJECT_OPS = [
     "get_project_info",
     "attach_paper",
@@ -81,7 +84,15 @@ const AGENT_ACCESS_OFF = failure(
     "disabled",
     "Agent access is off in PaperMemory's options",
 );
-const INTERNAL = failure("internal", "PaperMemory could not complete this operation");
+const INTERNAL = failure(
+    "internal",
+    "PaperMemory could not complete this operation: an unexpected error happened inside PaperMemory. Tell the user; if it keeps happening, they can report it at https://github.com/vict0rsch/PaperMemory/issues",
+);
+// the Memory step of a change failed (e.g. storage): the change is not made
+const WRITE_FAILED = failure(
+    "write-failed",
+    "PaperMemory could not save this change. Try once more; if it fails again, tell the user",
+);
 // a change whose job is past its deadline: its agent was answered, it is not made
 const EXPIRED = failure("timeout", "PaperMemory did not finish this change in time");
 
@@ -397,7 +408,7 @@ const closeIngestDocument = async () => {
 };
 
 // ingest in the background page on Firefox (it has a DOM), in the offscreen document
-// on Chrome; any failure is `failed`
+// on Chrome; any failure is `failed` (`internal` if ingest did not say why)
 const runIngest = async (job) => {
     try {
         if (import.meta.env.FIREFOX) {
@@ -417,7 +428,7 @@ const runIngest = async (job) => {
     } catch (e) {
         logError("[agentAccess] ingest:", e);
     }
-    return { status: "failed" };
+    return addFailure("internal");
 };
 
 // ---------------------
@@ -430,7 +441,7 @@ const runIngest = async (job) => {
 // it changed the papers
 const changeMemory = async (change) => {
     const answer = await runMemoryOp({ op: "agent", change });
-    return answer.ok ? answer.result : INTERNAL;
+    return answer.ok ? answer.result : WRITE_FAILED;
 };
 
 // a job's change at its commit point (its Memory step), refused if the job is past its
@@ -457,15 +468,20 @@ const addPaper = async (job) => {
         projectLabel: project?.label,
         reason: args.reason,
     });
-    const { status, id, resolvedUrl, message } =
+    const { status, id, resolvedUrl, reason, message } =
         (await runIngest({ url: args.url, tags, provenance, projectHash })) ?? {};
     // past its deadline, the job was answered timeout-may-complete
     if (job.expired) return;
-    // for a DOI: the page it resolved to, or why it could not be resolved
+    // why, and for a DOI: the page it resolved to, or that it could not be resolved
     if (status === "unsupported-url")
-        return { result: { status, resolvedUrl, message } };
+        return { result: { status, reason, message, resolvedUrl } };
+    // why, as ingest wrote it (addFailure)
     if (status !== "stored" && status !== "already-present") {
-        return { result: { status: "failed", message: FAILED_MESSAGE } };
+        return {
+            result: reason
+                ? { status: "failed", reason, message }
+                : addFailure("internal"),
+        };
     }
     const outcome = await changeMemory((papers) => {
         if (typeof id !== "string" || !cleanPapers(papers).hasOwnProperty(id)) {
@@ -619,9 +635,7 @@ const runJob = async (job) => {
     } catch (e) {
         logError("[agentAccess]", e);
         outcome =
-            job.op === "add_paper"
-                ? { result: { status: "failed", message: FAILED_MESSAGE } }
-                : INTERNAL;
+            job.op === "add_paper" ? { result: addFailure("internal") } : INTERNAL;
     } finally {
         clearTimeout(timer);
     }
@@ -888,7 +902,10 @@ const answer = async (request, protocol) => {
     }
     const isRead = READS.hasOwnProperty(op);
     if (!isRead && !MUTATIONS.hasOwnProperty(op)) {
-        return failure("unknown-op", "Unknown operation");
+        return failure(
+            "unknown-op",
+            "Unknown operation: update the PaperMemory extension",
+        );
     }
     if (!(await authorize(request.auth))) return UNAUTHORIZED;
     const papers = (await getStorage("papers")) ?? {};
