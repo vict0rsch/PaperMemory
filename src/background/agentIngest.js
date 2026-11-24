@@ -31,7 +31,7 @@ const WRITABLE_KEYS = ["urlHashToId"];
 const ISSUES_URL = "https://github.com/vict0rsch/PaperMemory/issues";
 const SITES_URL = "https://papermemory.org/features/#venues";
 
-// Why an agent's add_paper added no paper: a fixed code (`reason`) and a message that says
+// Why an agent's add_paper added no paper: a fixed code (`code`) and a message that says
 // what happened and what to do next. PaperMemory writes it from the site's name, the HTTP
 // status and the Source's displayName only, never from a page's, an API's or an error's
 // own text: a site writes some, and the agent reads the message
@@ -62,14 +62,14 @@ const UNSUPPORTED = {
 
 /**
  * An agent's add that stored no paper, as the agent reads it
- * @param {string} reason Why: a key of FAILURES
+ * @param {string} code Why: a key of FAILURES
  * @param {object} [context] {site, status}: the site's name, the HTTP status it answered
- * @returns {object} {status: "failed", reason, message}
+ * @returns {object} {status: "failed", code, message}
  */
-export const addFailure = (reason, { site, status } = {}) => ({
+export const addFailure = (code, { site, status } = {}) => ({
     status: "failed",
-    reason,
-    message: `PaperMemory could not add this paper: ${FAILURES[reason]({ site, status })}`,
+    code,
+    message: `PaperMemory could not add this paper: ${FAILURES[code]({ site, status })}`,
 });
 
 /**
@@ -79,10 +79,10 @@ export const addFailure = (reason, { site, status } = {}) => ({
  * is only attached).
  * @param {object} job {url, tags, provenance, projectHash}: `url` may be a DOI (urlToDoi),
  * whose registered page is added as if it were `url`
- * @returns {Promise<object>} {status, id?, resolvedUrl?, reason?, message?}: `stored` (new
+ * @returns {Promise<object>} {status, id?, resolvedUrl?, code?, message?}: `stored` (new
  * paper) or `already-present`, with the paper's id; `unsupported-url` if no Source detects
  * the URL (for a DOI, `resolvedUrl`: the page it resolved to), or if the DOI could not be
- * resolved (reason `doi-unresolved`); else `failed` (addFailure), when the Source's site
+ * resolved (code `doi-unresolved`); else `failed` (addFailure), when the Source's site
  * did not give the paper, its parse failed, the write failed, the stored paper it found
  * was deleted meanwhile, or anything else went wrong (`internal`)
  */
@@ -95,21 +95,21 @@ export const ingest = async ({ url, tags, provenance, projectHash }) => {
             if (!url)
                 return {
                     status: "unsupported-url",
-                    reason: "doi-unresolved",
+                    code: "doi-unresolved",
                     message: UNSUPPORTED["doi-unresolved"],
                 };
         }
         is = await isPaper(url, true);
         if (!Object.keys(knownPaperPages).some((source) => is[source] === true)) {
-            const reason = "unsupported-url";
+            const code = "unsupported-url";
             return doi
                 ? {
-                      status: reason,
-                      reason,
+                      status: code,
+                      code,
                       message: UNSUPPORTED["doi-page"],
                       resolvedUrl: url,
                   }
-                : { status: reason, reason, message: UNSUPPORTED[reason] };
+                : { status: code, code, message: UNSUPPORTED[code] };
         }
         const r = await addOrUpdatePaper({
             url,
@@ -126,7 +126,7 @@ export const ingest = async ({ url, tags, provenance, projectHash }) => {
         return { status: r.isNew ? "stored" : "already-present", id: r.id };
     } catch (error) {
         logError("[agentIngest]", error);
-        // the Source's reason (sourceError), or its parse failed (makePaper); never the
+        // the Source's code (sourceError), or its parse failed (makePaper); never the
         // error's text
         return addFailure(error?.agentReason ?? "internal", {
             site: error?.site ?? sourceFromIs(is)?.displayName,

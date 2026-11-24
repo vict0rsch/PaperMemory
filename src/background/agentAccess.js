@@ -468,19 +468,17 @@ const addPaper = async (job) => {
         projectLabel: project?.label,
         reason: args.reason,
     });
-    const { status, id, resolvedUrl, reason, message } =
+    const { status, id, resolvedUrl, code, message } =
         (await runIngest({ url: args.url, tags, provenance, projectHash })) ?? {};
     // past its deadline, the job was answered timeout-may-complete
     if (job.expired) return;
     // why, and for a DOI: the page it resolved to, or that it could not be resolved
     if (status === "unsupported-url")
-        return { result: { status, reason, message, resolvedUrl } };
+        return { result: { status, code, message, resolvedUrl } };
     // why, as ingest wrote it (addFailure)
     if (status !== "stored" && status !== "already-present") {
         return {
-            result: reason
-                ? { status: "failed", reason, message }
-                : addFailure("internal"),
+            result: code ? { status: "failed", code, message } : addFailure("internal"),
         };
     }
     const outcome = await changeMemory((papers) => {

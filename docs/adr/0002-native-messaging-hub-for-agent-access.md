@@ -250,7 +250,7 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   initializing state like a content script before each job, and no proxy exists; because a
   context never receives its own runtime messages, Agent access makes the Firefox background
   call its own message handler directly, so Sources that fetch through the background still
-  work. A failure inside ingest reaches the agent as `failed`, with a `reason` code and a
+  work. A failure inside ingest reaches the agent as `failed`, with a `code` and a
   message PaperMemory writes (see *Agent-facing failure text* above). The pipeline
   gains one optional parameter: its first write's operation carries the agent's tags, Project
   membership and Provenance, which the Memory queue applies to the paper as stored

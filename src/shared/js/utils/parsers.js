@@ -29,34 +29,31 @@ export const flipAuthor = (author) => author.split(", ").reverse().join(" ");
 export const flipAndAuthors = (authors) =>
     authors.split(" and ").map(flipAuthor).join(" and ");
 
-// a page's DOM; no answer or an error status throws why (sourceError: an agent's add
-// reports it)
-export const fetchDom = async (url) => {
-    const response = await fetch(url).catch(() => {
+// A successful response. No answer or an error status throws why (sourceError: an
+// agent's add reports it); a caller that can do without the answer catches it.
+export const fetchOk = async (url, options) => {
+    const response = await fetch(url, options).catch((error) => {
+        logError("fetch error:", error);
         throw sourceError(0);
     });
     if (!response.ok) throw sourceError(response.status);
-    const html = await response.text();
+    return response;
+};
+
+// a page's DOM, or fetchOk's error
+export const fetchDom = async (url) => {
+    const html = await (await fetchOk(url)).text();
     return new DOMParser().parseFromString(html.replaceAll("\n", ""), "text/html");
 };
 
-export const fetchText = async (url) => {
-    try {
-        const response = await fetch(url);
-        const text = response.ok ? await response.text() : "";
-        return text.trim();
-    } catch (error) {
-        logError("fetchText error:", error);
-        return "";
-    }
-};
+// a page's trimmed text, or fetchOk's error
+export const fetchText = async (url) => (await (await fetchOk(url)).text()).trim();
 
+// {data, status} of a JSON answer ({} if it is not JSON), or fetchOk's error
 export const fetchJSON = async (url, options) => {
+    const response = await fetchOk(url, options);
     try {
-        const response = await fetch(url, options);
-        const status = response.status;
-        const data = response.ok ? await response.json() : null;
-        return { data, status };
+        return { data: await response.json(), status: response.status };
     } catch (error) {
         logError("fetchJSON error:", error);
         return {};

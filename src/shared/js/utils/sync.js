@@ -169,11 +169,12 @@ export const getDataForGistFile = async ({ file, pat, gistId }) => {
     }
     file = gist.files[file.filename];
 
+    // an unreachable file reads as no data, as before the fetch helpers threw
     if (file.filename.endsWith(".json")) {
-        const { data, status } = await fetchJSON(file.raw_url);
+        const { data } = await fetchJSON(file.raw_url).catch(() => ({}));
         return data;
     }
-    return await fetchText(file.raw_url);
+    return await fetchText(file.raw_url).catch(() => "");
 };
 
 /**

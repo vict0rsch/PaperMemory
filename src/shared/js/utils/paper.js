@@ -234,7 +234,7 @@ export const makePaper = async (is, url, tab = false, { rethrow = false } = {}) 
         if (e.message?.includes("Unknown paper source")) {
             throw e;
         }
-        // the Source's reason (sourceError), else its parse failed
+        // the Source's code (sourceError), else its parse failed
         if (rethrow) throw e?.agentReason ? e : parseFailed();
         return;
     }

@@ -1,6 +1,7 @@
 import { BasePaperSource } from "./base.js";
 import { parseCVFUrl } from "@pmu/functions.js";
 import { bibtexToString } from "@pmu/bibtexParser.js";
+import { fetchText } from "@pmu/parsers.js";
 
 const fetchCvfHTML = async (url) => {
     let paperPage, text;
@@ -13,8 +14,10 @@ const fetchCvfHTML = async (url) => {
         paperPage = url;
     }
 
-    text = await fetch(paperPage).then((response) => {
-        return response.ok ? response.text() : "";
+    // a failure is not final where the lowercase address is tried next
+    text = await fetchText(paperPage).catch((e) => {
+        if (!paperPage.includes("thecvf.com/content_")) throw e;
+        return "";
     });
 
     if (!text && paperPage.includes("thecvf.com/content_")) {
@@ -23,9 +26,7 @@ const fetchCvfHTML = async (url) => {
             `/content_${conf}_${year}/`,
             `/content_${conf.toLowerCase()}_${year}/`,
         );
-        text = await fetch(paperPage).then((response) => {
-            return response.ok ? response.text() : "";
-        });
+        text = await fetchText(paperPage);
     }
 
     return text;

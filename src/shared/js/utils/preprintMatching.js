@@ -163,12 +163,19 @@ const withDeadline = (options = {}) => ({
     signal: AbortSignal.timeout(MATCH_TIMEOUT),
 });
 
-/** fetchJSON, tried once more after a short wait when the API answers 429 (rate limit) */
+/** fetchJSON that answers {data: null, status} where it throws: a lookup does without */
+const fetchJSONSoft = (url, options) =>
+    fetchJSON(url, withDeadline(options)).catch((e) => ({
+        data: null,
+        status: e.status || undefined,
+    }));
+
+/** fetchJSONSoft, tried once more after a short wait when the API answers 429 (rate limit) */
 const fetchJSONRetry = async (url, options, wait = 1500) => {
-    let response = await fetchJSON(url, withDeadline(options));
+    let response = await fetchJSONSoft(url, options);
     if (response.status === 429) {
         await new Promise((resolve) => setTimeout(resolve, wait));
-        response = await fetchJSON(url, withDeadline(options));
+        response = await fetchJSONSoft(url, options);
     }
     return response;
 };

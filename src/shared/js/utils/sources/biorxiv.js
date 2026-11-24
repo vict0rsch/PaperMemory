@@ -1,6 +1,11 @@
 import { BasePaperSource } from "./base.js";
 import { cleanBiorxivURL } from "@pmu/functions.js";
-import { fetchBibtexToPaper, extractDataFromDCMetaTags } from "@pmu/parsers.js";
+import {
+    fetchBibtexToPaper,
+    extractDataFromDCMetaTags,
+    fetchDom,
+    fetchOk,
+} from "@pmu/parsers.js";
 
 export class BiorxivSource extends BasePaperSource {
     static name = "biorxiv";
@@ -35,9 +40,7 @@ export class BiorxivSource extends BasePaperSource {
             .replace(".full.pdf", "")
             .split("v")[0];
         const api = `${biorxivAPI}/details/biorxiv/${doi}`;
-        const data = await fetch(api).then((response) => {
-            return response.json();
-        });
+        const data = await (await fetchOk(api)).json();
 
         const paper = data.collection.length > 0 ? data.collection.last() : undefined;
 
@@ -46,12 +49,7 @@ export class BiorxivSource extends BasePaperSource {
             const paperData = await fetchBibtexToPaper({ doi });
             ({ author, bibtex, key, note, title, venue, year } = paperData);
         } else {
-            const pageText = await (await fetch(pageURL)).text();
-
-            const dom = new DOMParser().parseFromString(
-                pageText.replaceAll("\n", ""),
-                "text/html",
-            );
+            const dom = await fetchDom(pageURL);
 
             ({ author, bibtex, key, note, title, venue, year } =
                 extractDataFromDCMetaTags(dom));

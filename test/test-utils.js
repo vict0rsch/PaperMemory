@@ -4,6 +4,13 @@ import { getSource, unwrapUrl } from "@pmu/sources/index.js";
 import { ingest } from "@pm/background/agentIngest.js";
 import { fetchArxivMeta } from "@pm/background/arxivMeta.js";
 import { setLocalBackgroundHandler } from "@pmu/functions.js";
+import {
+    fetchBibtexToPaper,
+    fetchCrossRefDataForDoi,
+    fetchDom,
+    fetchJSON,
+    fetchText,
+} from "@pmu/parsers.js";
 
 import { loadPaperMemoryUtils, range, readJSON } from "./utilsForTests.js";
 
@@ -315,9 +322,7 @@ describe("paper.js", () => {
 
         it("yields the arxiv id", () => {
             expect(PMUtils.functions.arxivIdFromURL(url)).toEqual("2611.17309");
-            expect(PMUtils.functions.arxivIdFromURL(`${url}#S1`)).toEqual(
-                "2611.17309",
-            );
+            expect(PMUtils.functions.arxivIdFromURL(`${url}#S1`)).toEqual("2611.17309");
         });
     });
 
@@ -474,10 +479,13 @@ describe("paper.js", () => {
             expect(await acs.pageDoi(url)).toEqual(doi);
         });
 
-        it("explains a fetch blocked by bot protection", async () => {
+        it("reports a fetch blocked by bot protection as the site's refusal", async () => {
             globalThis.fetch = async () =>
                 new Response("Just a moment...", { status: 403 });
-            await expect(acs.pageDoi(url)).rejects.toThrow("bot protection");
+            await expect(acs.pageDoi(url)).rejects.toMatchObject({
+                agentReason: "refused",
+                status: 403,
+            });
         });
     });
 
@@ -791,7 +799,7 @@ describe("paper.js", () => {
             };
             expect(await ingest({ url, ...agentFields })).toEqual({
                 status: "failed",
-                reason: "deleted-meanwhile",
+                code: "deleted-meanwhile",
                 message:
                     "PaperMemory could not add this paper: it was deleted from the user's Memory while you were adding it. Ask the user before adding it again.",
             });
@@ -857,7 +865,9 @@ describe("paper.js", () => {
             try {
                 const added = await ingest({ url: preprintUrl, ...fields });
                 expect(added).toEqual({ status: "stored", id: preprintId });
-                expect(await isOwnAddition(storage.papers[preprintId], auth)).toBe(true);
+                expect(await isOwnAddition(storage.papers[preprintId], auth)).toBe(
+                    true,
+                );
                 // the user opens the published version: it replaces the preprint
                 await capture();
                 expect(Object.keys(storage.papers)).toEqual([id]);
@@ -886,7 +896,9 @@ describe("paper.js", () => {
                 expect(added).toEqual({ status: "stored", id: preprintId });
                 // its first write and its enrichment patch (no venue yet)
                 expect(paperWrites).toBe(2);
-                expect(await isOwnAddition(storage.papers[preprintId], auth)).toBe(true);
+                expect(await isOwnAddition(storage.papers[preprintId], auth)).toBe(
+                    true,
+                );
                 // the user opens it: a plain visit
                 const visit = await PMUtils.paper.addOrUpdatePaper({
                     url: preprintUrl,
@@ -916,8 +928,13 @@ describe("paper.js", () => {
                 },
             });
             let timer;
-            const timeout = new Promise((r) => (timer = setTimeout(r, 2000, "timeout")));
-            const ended = await Promise.race([returned.done.then(() => "done"), timeout]);
+            const timeout = new Promise(
+                (r) => (timer = setTimeout(r, 2000, "timeout")),
+            );
+            const ended = await Promise.race([
+                returned.done.then(() => "done"),
+                timeout,
+            ]);
             clearTimeout(timer);
             expect(ended).toBe("done");
             expect(storage.papers[id]).toBeDefined();
@@ -997,7 +1014,7 @@ describe("paper.js", () => {
                     });
                     expect(outcome).toStrictEqual({
                         status: "unsupported-url",
-                        reason: "unsupported-url",
+                        code: "unsupported-url",
                         message: expect.stringMatching(
                             /^PaperMemory cannot read papers from the page this DOI leads to\. Give the paper's page on a supported site/,
                         ),
@@ -1022,7 +1039,7 @@ describe("paper.js", () => {
                         });
                         expect(outcome).toStrictEqual({
                             status: "unsupported-url",
-                            reason: "doi-unresolved",
+                            code: "doi-unresolved",
                             message:
                                 "DOI could not be resolved: doi.org does not know it, or could not be reached. Check the DOI, or give the paper's page instead.",
                         });
@@ -1042,7 +1059,7 @@ describe("paper.js", () => {
                     });
                     expect(outcome).toStrictEqual({
                         status: "unsupported-url",
-                        reason: "unsupported-url",
+                        code: "unsupported-url",
                         message: expect.stringMatching(
                             /^PaperMemory cannot read papers from this page\. Give the paper's page on a supported site \(https:\/\/papermemory\.org\/features\/#venues\)/,
                         ),
@@ -1102,13 +1119,13 @@ describe("paper.js", () => {
                 ]);
                 expect(await ingest({ url: preprintUrl, ...agentFields })).toEqual({
                     status: "failed",
-                    reason: "rate-limited",
+                    code: "rate-limited",
                     message: `${NOT_ADDED}arXiv is rate-limiting PaperMemory (HTTP 429). Wait a minute, then add papers one at a time.`,
                 });
                 // the next one, without asking arXiv
                 const asked = api.calls.length;
                 const again = await ingest({ url: preprintUrl, ...agentFields });
-                expect(again.reason).toBe("rate-limited");
+                expect(again.code).toBe("rate-limited");
                 expect(api.calls.slice(asked).filter((u) => ARXIV_API.test(u))).toEqual(
                     [],
                 );
@@ -1125,7 +1142,7 @@ describe("paper.js", () => {
                 const url = "https://www.nature.com/articles/s41467-018-07210-0";
                 expect(await ingest({ url, ...agentFields })).toEqual({
                     status: "failed",
-                    reason: "refused",
+                    code: "refused",
                     message: `${NOT_ADDED}Nature refused PaperMemory's request (HTTP 403). Ask the user to open the paper's page in their browser: if PaperMemory saves it, find it with search_papers and attach it with attach_paper.`,
                 });
             });
@@ -1144,12 +1161,32 @@ describe("paper.js", () => {
                 });
                 expect(outcome).toEqual({
                     status: "failed",
-                    reason: "refused",
+                    code: "refused",
                     message: expect.stringMatching(
                         /^PaperMemory could not add this paper: OpenReview refused PaperMemory's request \(HTTP 403\)\. /,
                     ),
                 });
                 expect(JSON.stringify(outcome)).not.toContain("PLANTED");
+            });
+
+            it("refused: the citation lookup of a Source is refused (fetchBibtexToPaper)", async () => {
+                api = stubFetch([
+                    [
+                        /^https:\/\/citation\.doi\.org\//,
+                        () => new Response("Just a moment...", { status: 403 }),
+                    ],
+                ]);
+                const outcome = await ingest({
+                    url: "https://onlinelibrary.wiley.com/doi/10.1002/anie.202100000",
+                    ...agentFields,
+                });
+                expect(outcome).toEqual({
+                    status: "failed",
+                    code: "refused",
+                    message: expect.stringMatching(
+                        /^PaperMemory could not add this paper: Wiley refused PaperMemory's request \(HTTP 403\)\. /,
+                    ),
+                });
             });
 
             it("not-found: neither DataCite nor arXiv has the paper", async () => {
@@ -1160,7 +1197,7 @@ describe("paper.js", () => {
                 ]);
                 expect(await ingest({ url: preprintUrl, ...agentFields })).toEqual({
                     status: "failed",
-                    reason: "not-found",
+                    code: "not-found",
                     message: `${NOT_ADDED}arXiv has no such paper (HTTP 404). Check the URL.`,
                 });
             });
@@ -1170,7 +1207,7 @@ describe("paper.js", () => {
                 api = stubFetch([]);
                 expect(await ingest({ url: preprintUrl, ...agentFields })).toEqual({
                     status: "failed",
-                    reason: "site-error",
+                    code: "site-error",
                     message: `${NOT_ADDED}arXiv did not answer. Try again later.`,
                 });
             });
@@ -1186,7 +1223,7 @@ describe("paper.js", () => {
                     const outcome = await ingest({ url, ...agentFields });
                     expect(outcome).toEqual({
                         status: "failed",
-                        reason: "parse-failed",
+                        code: "parse-failed",
                         message: `${NOT_ADDED}its parser for ACS (American Chemical Society) could not read the paper. This is likely a PaperMemory bug: tell the user, who can report it with this URL at ${ISSUES}.`,
                     });
                     expect(JSON.stringify(outcome)).not.toContain("PLANTED");
@@ -1207,7 +1244,7 @@ describe("paper.js", () => {
                     const outcome = await ingest({ url, ...agentFields });
                     expect(outcome).toEqual({
                         status: "failed",
-                        reason: "write-failed",
+                        code: "write-failed",
                         message: `${NOT_ADDED}it could not be saved. Try once more; if it fails again, tell the user.`,
                     });
                 } finally {
@@ -1222,7 +1259,7 @@ describe("paper.js", () => {
                 const outcome = await ingest({ url, ...agentFields });
                 expect(outcome).toEqual({
                     status: "failed",
-                    reason: "internal",
+                    code: "internal",
                     message: `${NOT_ADDED}an unexpected error happened inside PaperMemory. Tell the user; if it keeps happening, they can report it at ${ISSUES}.`,
                 });
             });
@@ -1622,7 +1659,7 @@ describe("functions.js", () => {
             "http://github.com/org/repo": "http://github.com/org/repo",
             "HTTPS://GitHub.com/Org/Repo": "https://github.com/Org/Repo",
             "localhost:3000/demo": "https://localhost:3000/demo",
-            "localhost": "https://localhost/",
+            localhost: "https://localhost/",
             "192.168.1.10:8080/x": "https://192.168.1.10:8080/x",
             "https://[::1]:8000/": "https://[::1]:8000/",
             "bücher.example/repo": "https://xn--bcher-kva.example/repo",
@@ -1653,5 +1690,92 @@ describe("functions.js", () => {
                 expect(norm(input).url).toBeUndefined();
             });
         }
+    });
+});
+
+describe("fetch helpers: a site's refusal throws sourceError", () => {
+    const { fetch } = globalThis;
+    const { log } = console;
+    const url = "https://example.org/x";
+    const answer =
+        (status, body = "{}") =>
+        () =>
+            new Response(body, { status });
+    before(() => {
+        console.log = () => {}; // the helpers log a request that got no answer
+        global.DOMParser = new JSDOM().window.DOMParser;
+    });
+    after(() => {
+        console.log = log;
+        delete global.DOMParser;
+    });
+    afterEach(() => (globalThis.fetch = fetch));
+
+    const helpers = {
+        fetchText: () => fetchText(url),
+        fetchJSON: () => fetchJSON(url),
+        fetchDom: () => fetchDom(url),
+        "fetchBibtexToPaper (doi)": () => fetchBibtexToPaper({ doi: "10.1000/x" }),
+        "fetchBibtexToPaper (url)": () => fetchBibtexToPaper({ url }),
+    };
+    for (const [name, call] of Object.entries(helpers)) {
+        for (const [status, agentReason] of [
+            [403, "refused"],
+            [429, "rate-limited"],
+            [404, "not-found"],
+            [500, "site-error"],
+        ]) {
+            it(`${name}: HTTP ${status} is ${agentReason}`, async () => {
+                globalThis.fetch = async () => answer(status)();
+                await expect(call()).rejects.toMatchObject({ agentReason, status });
+            });
+        }
+        it(`${name}: no answer is site-error (status 0)`, async () => {
+            globalThis.fetch = async () => {
+                throw new TypeError("Failed to fetch");
+            };
+            await expect(call()).rejects.toMatchObject({
+                agentReason: "site-error",
+                status: 0,
+            });
+        });
+    }
+
+    it("answer as before when the site answers", async () => {
+        globalThis.fetch = async () => new Response(' {"a": 1} ');
+        expect(await fetchText(url)).toBe('{"a": 1}');
+        expect(await fetchJSON(url)).toEqual({ data: { a: 1 }, status: 200 });
+        globalThis.fetch = async () => new Response("not json");
+        expect(await fetchJSON(url)).toEqual({});
+    });
+
+    it("fetchCrossRefDataForDoi reports CrossRef's refusal", async () => {
+        globalThis.fetch = async () => answer(429)();
+        await expect(fetchCrossRefDataForDoi("10.1000/x")).rejects.toMatchObject({
+            agentReason: "rate-limited",
+        });
+    });
+
+    it("Springer reports CrossRef's refusal, Science falls back to its page's tags", async () => {
+        const crossref = answer(403);
+        const page = `<html><head><meta name="citation_title" content="A Title"><meta name="citation_author" content="Doe, Jane"><meta name="citation_publication_date" content="2021/01/01"><meta name="citation_journal_title" content="Science"></head></html>`;
+        globalThis.fetch = async (u) =>
+            /crossref/.test(u) ? crossref() : new Response(page);
+        await expect(
+            getSource("springer").parse("https://link.springer.com/article/10.1007/x1"),
+        ).rejects.toMatchObject({ agentReason: "refused" });
+        const paper = await getSource("science").parse(
+            "https://www.science.org/doi/10.1126/science.abc1234",
+        );
+        expect(paper.title).toBe("A Title");
+    });
+
+    it("lookups that can do without the answer keep failing softly", async () => {
+        globalThis.fetch = async () => answer(404)();
+        expect(await PMUtils.urls.resolveDoi("10.1000/x")).toBeUndefined();
+        globalThis.fetch = async () => {
+            throw new TypeError("Failed to fetch");
+        };
+        expect(await PMUtils.urls.resolveDoi("10.1000/x")).toBeUndefined();
     });
 });
