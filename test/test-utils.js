@@ -244,6 +244,22 @@ describe("paper.js", () => {
         }
     });
 
+    describe("#arxiv HTML page", () => {
+        const url = "https://arxiv.org/html/2611.17309v2";
+
+        it("is recognised as an arxiv page", async () => {
+            const isp = await PMUtils.paper.isPaper(url);
+            expect(isp.arxiv).toBe(true);
+        });
+
+        it("yields the arxiv id", () => {
+            expect(PMUtils.functions.arxivIdFromURL(url)).toEqual("2611.17309");
+            expect(PMUtils.functions.arxivIdFromURL(`${url}#S1`)).toEqual(
+                "2611.17309",
+            );
+        });
+    });
+
     describe("#sciencedirect signed PDF redirect", () => {
         // Sanitised stand-in for the pdf.sciencedirectassets.com redirect: the
         // real one carries an AWS X-Amz-Security-Token and expires in minutes, so

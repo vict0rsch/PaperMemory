@@ -1057,7 +1057,7 @@ export const arxivIdFromPaperID = (paperId) =>
 export const cleanStr = (str) => str.replace(/[^a-zA-Z0-9 ]/g, "");
 
 /**
- * Returns the ArXiv ID for a URL from: arxiv.org, alphaxiv.org, ar5iv.labs.arxiv.org, huggingface.co/papers/
+ * Returns the ArXiv ID for a URL from: arxiv.org (abs, pdf, html), alphaxiv.org, ar5iv.labs.arxiv.org, huggingface.co/papers/
  * @param {string} url The URL to parse
  * @returns {string} ArXiv ID
  */
@@ -1071,7 +1071,7 @@ export const arxivIdFromURL = (url) =>
             : url.includes("huggingface.co/papers/")
               ? url.split("huggingface.co/papers/")[1].match(/\d+\.\d+/)[0]
               : noParamUrl(url)
-                    .replace("/abs/", "/pdf/")
+                    .replace(/\/(abs|html)\//, "/pdf/")
                     .split("/pdf/")[1]
                     .replace(".pdf", "")
                     .split("v")[0]
