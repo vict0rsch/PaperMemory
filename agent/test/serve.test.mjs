@@ -782,17 +782,17 @@ test("no update note when the Library recommends these agent tools, older ones o
     }
 });
 
-test("PaperMemory's answers reach the agent unchanged: add_paper's reason and message, every tool's error code", async () => {
+test("PaperMemory's answers reach the agent unchanged: add_paper's code and message, every tool's error code", async () => {
     const home = installedHome();
     const failed = {
         status: "failed",
-        reason: "rate-limited",
+        code: "rate-limited",
         message:
             "PaperMemory could not add this paper: arXiv is rate-limiting PaperMemory (HTTP 429). Wait a minute, then add papers one at a time.",
     };
     const unresolved = {
         status: "unsupported-url",
-        reason: "doi-unresolved",
+        code: "doi-unresolved",
         message: "DOI could not be resolved: doi.org does not know it, or could not be reached.",
     };
     const writeFailed = {

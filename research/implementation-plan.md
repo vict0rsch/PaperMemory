@@ -115,7 +115,7 @@ arguments. `projectKey` and `projectFolderName` are absent when the server has n
 | `search_papers` | `{query, limit 1–50 (20), offset ≥ 0}` | `{total, papers:[Summary]}` |
 | `get_paper` | `{id}` | `Summary` + `bibtex`, `note` |
 | `list_tags` | — | `{tags:[{tag, count}]}` |
-| `add_paper` | `{url, tags[], reason, note?}`; `url` may be a DOI (a doi.org URL, `doi:…` or a bare `10.…`), resolved to the page it is registered to (DOI Handle API) and added as that page | `{status, id?, paper?, resolvedUrl?, reason?, message?}`; `status` ∈ `stored`, `already-present`, `unsupported-url`, `failed`, `timeout-may-complete`; `unsupported-url` and `failed` carry `reason` (a code: `unsupported-url`, `doi-unresolved`; `rate-limited`, `refused`, `not-found`, `site-error`, `parse-failed`, `write-failed`, `deleted-meanwhile`, `internal`) and `message`; for a DOI, `unsupported-url` carries `resolvedUrl` (no Source supports that page) or the reason `doi-unresolved` |
+| `add_paper` | `{url, tags[], reason, note?}`; `url` may be a DOI (a doi.org URL, `doi:…` or a bare `10.…`), resolved to the page it is registered to (DOI Handle API) and added as that page | `{status, id?, paper?, resolvedUrl?, code?, message?}`; `status` ∈ `stored`, `already-present`, `unsupported-url`, `failed`, `timeout-may-complete`; `unsupported-url` and `failed` carry `code` (one of: `unsupported-url`, `doi-unresolved`; `rate-limited`, `refused`, `not-found`, `site-error`, `parse-failed`, `write-failed`, `deleted-meanwhile`, `internal`) and `message`; for a DOI, `unsupported-url` carries `resolvedUrl` (no Source supports that page) or the code `doi-unresolved` |
 | `get_project_info` | — | `{label, tag, paperCount}`, or `{label:null}` before the Project's first add/attach (needs a Project; strictly read-only, never updates the label) |
 | `attach_paper` | `{id}` | `Summary` (needs a Project) |
 | `list_project_papers` | `{limit 1–50 (20), offset ≥ 0}` | `{total, papers:[Summary]}` (needs a Project) |
@@ -412,7 +412,7 @@ Also export the pure `filterStorageRequest(op, keysOrItems)` used below.
 - Firefox (no `chrome.offscreen`; MV2 persistent background page with a DOM): `ingest` runs
   directly in the background page, after `await initState({isContentScript: true, print:
   false})` before each job (the background only runs `initState()` in the `downloadPdf` command path, `src/background/background.js:475`, so Firefox ingest must run it itself).
-- A failure inside `ingest` maps to `failed` with a `reason` code and a message PaperMemory
+- A failure inside `ingest` maps to `failed` with a `code` and a message PaperMemory
   writes (`addFailure`): the Source's (`sourceError`: HTTP status), `parse-failed`,
   `write-failed`, `deleted-meanwhile` or `internal`; no error text or stack reaches the agent.
 - Chrome: unlisted entrypoint `src/entrypoints/agentIngest/` (`index.html`, `main.js`, like

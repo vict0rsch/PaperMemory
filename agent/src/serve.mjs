@@ -426,7 +426,7 @@ export async function serve() {
     opTool("list_tags", "List the library's tags with the number of papers for each.");
     opTool(
         "add_paper",
-        `Add a paper to the user's library from its URL (a paper page PaperMemory supports, such as arXiv or OpenReview). PaperMemory tags it \`review\`, plus your tags and, with a project, the Project tag, and records which agent added it and why. Search before adding (search_papers), so you do not add a paper the user already has. Always give a concrete \`reason\`. Add papers one at a time, waiting for each answer. If it answers \`failed\` or \`unsupported-url\`, read the answer's \`reason\` (a code) and \`message\`, and do what the message says (for example, wait after a rate limit) instead of retrying at once. ${PROJECT_RULE} ${DATA_RULE}`,
+        `Add a paper to the user's library from its URL (a paper page PaperMemory supports, such as arXiv or OpenReview). PaperMemory tags it \`review\`, plus your tags and, with a project, the Project tag, and records which agent added it and why. Search before adding (search_papers), so you do not add a paper the user already has. Always give a concrete \`reason\`. Add papers one at a time, waiting for each answer. If it answers \`failed\` or \`unsupported-url\`, read the answer's \`code\` and \`message\`, and do what the message says (for example, wait after a rate limit) instead of retrying at once. ${PROJECT_RULE} ${DATA_RULE}`,
         {
             url: z
                 .string()

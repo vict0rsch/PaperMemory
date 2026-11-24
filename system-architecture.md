@@ -197,9 +197,9 @@ port → `agentAccess.js` in the background → operation handlers.
   (`resolveDoi`: the DOI Handle API, `doi.org/api/handles/<doi>?type=URL`, 5 s, http(s)
   only), which is then added as if the agent had given it; the paper keeps the DOI when
   its page gives none (`addOrUpdatePaper`'s `doi`). A DOI that cannot be resolved answers
-  `unsupported-url` with the reason `doi-unresolved`; one registered to a page no Source
+  `unsupported-url` with the code `doi-unresolved`; one registered to a page no Source
   supports, `unsupported-url` with that `resolvedUrl`. An add that stores no paper answers
-  why: `failed` with a `reason` code and a `message` PaperMemory writes (`addFailure`),
+  why: `failed` with a `code` and a `message` PaperMemory writes (`addFailure`),
   from the Source's `sourceError` (its site's HTTP status), `parse-failed` (what else its
   parse threw: `makePaper`'s `rethrow`), `write-failed`, `deleted-meanwhile` or
   `internal`; never a page's or an error's own text. The MCP server likewise shows an
@@ -231,7 +231,7 @@ sequenceDiagram
     B->>B: authorize, validate, enqueue
     B->>I: ingest job (url, tags, provenance, project hash)
     I->>Q: addOrUpdatePaper: merge / visit carrying the agent fields, then patch
-    I-->>B: stored / already-present / failed (reason)
+    I-->>B: stored / already-present / failed (code)
     B->>Q: agent op: "Added by" line (new paper) and note, checked on the paper as stored
     B-->>H: result
     H-->>M: reply

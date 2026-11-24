@@ -1,6 +1,6 @@
 import { BasePaperSource } from "./base.js";
 import { miniHash, noParamUrl } from "@pmu/functions.js";
-import { fetchBibtexToPaper } from "@pmu/parsers.js";
+import { fetchBibtexToPaper, fetchDom } from "@pmu/parsers.js";
 
 export class AcsSource extends BasePaperSource {
     static name = "acs";
@@ -59,19 +59,8 @@ export class AcsSource extends BasePaperSource {
             const doi = document.querySelector(selector)?.getAttribute("content");
             if (doi) return doi;
         }
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error(
-                `ACS: could not read the DOI of ${url} (HTTP ${response.status})` +
-                    (response.status === 403
-                        ? ": blocked by ACS's bot protection, open the paper in a tab instead"
-                        : ""),
-            );
-        }
-        return new DOMParser()
-            .parseFromString(await response.text(), "text/html")
-            .querySelector(selector)
-            ?.getAttribute("content");
+        // a 403 is ACS's bot protection: open the paper in a tab instead
+        return (await fetchDom(url)).querySelector(selector)?.getAttribute("content");
     }
 
     static toAbs(paper) {

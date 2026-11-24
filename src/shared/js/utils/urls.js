@@ -140,16 +140,16 @@ export const urlToDoi = (url) => {
  * registered, or if the API failed or did not answer within DOI_TIMEOUT
  */
 export const resolveDoi = async (doi) => {
-    const { data } = await fetchJSON(
-        `https://doi.org/api/handles/${encodeURIComponent(doi)}?type=URL`,
-        { signal: AbortSignal.timeout(DOI_TIMEOUT) },
-    );
     try {
+        const { data } = await fetchJSON(
+            `https://doi.org/api/handles/${encodeURIComponent(doi)}?type=URL`,
+            { signal: AbortSignal.timeout(DOI_TIMEOUT) },
+        );
         const url = data.values.find((v) => v.type === "URL").data.value;
         if (data.responseCode === 1 && /^https?:$/.test(new URL(url).protocol))
             return url;
     } catch (e) {
-        // not registered (no answer data), no URL value, or an unexpected answer
+        // not registered or no answer (fetchJSON throws), no answer data, no URL value, or an unexpected answer
     }
     return undefined;
 };

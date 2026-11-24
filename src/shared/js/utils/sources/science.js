@@ -31,7 +31,8 @@ export class ScienceSource extends BasePaperSource {
         pdfLink = `https://science.org/doi/pdf/${doi}`;
         absUrl = `https://science.org/doi/full/${doi}`;
 
-        const { data } = await fetchCrossRefDataForDoi(doi);
+        // CrossRef is optional here: without it, the page's own tags
+        const { data } = await fetchCrossRefDataForDoi(doi).catch(() => ({}));
         if (data) {
             ({ author, bibtex, title, venue, year } = data);
             key = data.citationKey;

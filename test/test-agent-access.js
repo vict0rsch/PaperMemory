@@ -1153,7 +1153,7 @@ describe("Agent access background", () => {
             const resolvedUrl = `https://www.tandfonline.com/doi/full/${doi}`;
             const page = {
                 status: "unsupported-url",
-                reason: "unsupported-url",
+                code: "unsupported-url",
                 message:
                     "PaperMemory cannot read papers from the page this DOI leads to.",
                 resolvedUrl,
@@ -1167,7 +1167,7 @@ describe("Agent access background", () => {
 
             const unresolved = {
                 status: "unsupported-url",
-                reason: "doi-unresolved",
+                code: "doi-unresolved",
                 message: "DOI could not be resolved: doi.org does not know it.",
             };
             ingest = async () => unresolved;
@@ -1181,7 +1181,7 @@ describe("Agent access background", () => {
             clock += 61000; // a new minute: this client's changes are not limited
             const failed = {
                 status: "failed",
-                reason: "rate-limited",
+                code: "rate-limited",
                 message:
                     "PaperMemory could not add this paper: arXiv is rate-limiting PaperMemory (HTTP 429). Wait a minute, then add papers one at a time.",
             };
@@ -1190,7 +1190,7 @@ describe("Agent access background", () => {
             expect((await request(19, "add_paper", args, auth)).result).toEqual(failed);
             const internal = {
                 status: "failed",
-                reason: "internal",
+                code: "internal",
                 message: expect.stringMatching(
                     /^PaperMemory could not add this paper: an unexpected error happened inside PaperMemory\. Tell the user/,
                 ),
