@@ -588,7 +588,8 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
   `scripting`, `alarms`, `offscreen` (Chrome build only), optional `nativeMessaging` and
   `notifications` (requested together when Agent access is turned on; granted at install only in
   `WXT_PM_AGENT_TEST=1` test builds, set in the environment or a `.env` file, which
-  `wxt zip` refuses), and `host_permissions: *://*/*`.
+  `wxt zip` refuses; they also route the requests listed in the `agentTestNet` storage key to
+  a test server, `src/entrypoints/background.js`), and `host_permissions: *://*/*`.
 - **Docs site:** MkDocs Material (`mkdocs.yml`, `docs/`) published to papermemory.org. Site and Readme screenshots and web videos (walkthrough + feature loops) are generated from the real build with `node scripts/store-assets/build.mjs docs` (writes `docs/assets/`).
 
 ## Key Design Decisions

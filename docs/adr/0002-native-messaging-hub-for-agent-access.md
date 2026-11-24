@@ -315,8 +315,11 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   browsers where policy blocks native messaging (managed machines), ChromeOS, and Windows/Linux
   until their installer paths are implemented and tested. Release Firefox requires the signed
   build (no unsigned testing path).
-- **Test-environment notes.** OpenReview's API currently answers `403 ChallengeRequired` from the
-  maintainer's network, so adding an OpenReview paper may fail there until that changes. Firefox
+- **Test-environment notes.** The end-to-end tests answer paper lookups (arXiv, DataCite,
+  OpenReview) from canned responses, so they never depend on those sites (OpenReview's API
+  answers `403 ChallengeRequired` from some networks, and arXiv limits requests): Chrome through
+  DevTools interception, Firefox through a test-build-only hook that sends those requests to a
+  local server. Firefox
   reads native host manifests from the folder macOS derives from `CFFIXED_USER_HOME` (not
   `HOME`), so the end-to-end tests set it to their temporary home and Firefox registers the
   test host there, never in the real one.
