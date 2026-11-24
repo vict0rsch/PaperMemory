@@ -13,6 +13,7 @@ export class ArxivSource extends BasePaperSource {
     static patterns = [
         "arxiv.org/abs/",
         "arxiv.org/pdf/",
+        "arxiv.org/html/",
         "scirate.com/arxiv/",
         "ar5iv.labs.arxiv.org/html/",
         "alphaxiv.org/abs/",
