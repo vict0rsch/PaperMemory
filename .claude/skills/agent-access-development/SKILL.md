@@ -48,7 +48,7 @@ Agent tools (npm package `papermemory-mcp`):
 
 1. In `agent/`, run `npm version <x.y.z> --no-git-tag-version`, then set `HOST_VERSION` in `agent/host/host.mjs` to the same value.
 2. Run `npm run build` at the root, then `cd agent && npm test`.
-3. Run `node agent/test/e2e.chrome.mjs` and `node agent/test/e2e.firefox.mjs`. Each must print `OVERALL PASS` (a SKIP for OpenReview's `403 ChallengeRequired` is a known environment issue). They end with a production build: `grep -rl pm-agent-test-auto-allow dist/chrome-mv3 dist/firefox-mv2` must print nothing.
+3. Run `node agent/test/e2e.chrome.mjs` and `node agent/test/e2e.firefox.mjs`. Each must print `OVERALL PASS`. Paper lookups (arXiv, DataCite, OpenReview) are answered from canned responses (`createNet` in `e2e.common.mjs`; Chrome: DevTools interception, Firefox: a test-build hook, `src/entrypoints/background.js`), so no run needs those sites. They end with a production build: `grep -rl pm-agent-test-auto-allow dist/chrome-mv3 dist/firefox-mv2` must print nothing.
 4. In `agent/`, `npm pack --dry-run` must list `dist/cli.mjs`, `dist/host.mjs`, `skills/` and `README.md`.
 5. Publish with `npm publish` in `agent/` (`prepublishOnly` builds). Only the maintainer publishes: the npm name is owned by `vict0rsch`, and its `0.0.1` is a name placeholder, not a working release. Users install `@latest`, so publish a prerelease with `--tag next`. Stop before this step unless the maintainer asks you to publish.
 6. Check that `npm view papermemory-mcp version` prints the new version.
