@@ -491,7 +491,8 @@ const addPaper = async (job) => {
             return { write, result: { status, id, paper: paperSummary(papers[id]) } };
         const invalid = validateArgs("append_note", { id, text: args.note }, papers);
         if (invalid) {
-            const message = `${invalid.message}: the paper was added (${id}) without your note`;
+            // no id: some Sources build it from a site's text; the agent knows the paper it named
+            const message = `${invalid.message}: the paper was added without your note`;
             return { write, ...failure(invalid.code, message) };
         }
         const refused = refusal(job);

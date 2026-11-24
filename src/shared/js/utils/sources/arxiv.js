@@ -39,6 +39,9 @@ export class ArxivSource extends BasePaperSource {
             type: "fetch-arxiv-meta",
             paperId: arxivId,
         });
+        // a paper entry arXiv gave incomplete: not a site error, the paper's parse failed
+        if (meta?.malformed)
+            throw new Error("arXiv's entry for the paper is incomplete");
         if (!meta?.title) throw sourceError(meta?.status, "arXiv");
         const { title, authors, year } = meta;
         const author = authors.join(" and ");

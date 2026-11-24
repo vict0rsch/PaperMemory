@@ -440,10 +440,26 @@ function hostPids(home) {
 // -----  Browser UI  -----
 // ------------------------
 
+/** A minimal arXiv abstract page: what the content script needs to detect the paper and draw its block. */
+const ARXIV_ABS_PAGE = `<!doctype html><html><head><title>canned arXiv page</title></head><body>
+<div class="extra-services"><div class="full-text"><a class="abs-button download-pdf" href="/pdf/1512.03385">View PDF</a></div></div>
+</body></html>`;
+
 /** A user visit: PaperMemory's content script stores the paper and marks the page when done. */
-async function visit(browser, url) {
+async function visit(browser, url, { cannedArxivPage = false } = {}) {
     const page = await browser.newPage();
     try {
+        if (cannedArxivPage) {
+            // arXiv's abs page is answered here, so the visit never reaches arxiv.org (its metadata is canned too)
+            await page.setRequestInterception(true);
+            page.on("request", (req) => {
+                if (new URL(req.url()).hostname !== "arxiv.org") return req.continue();
+                const [status, contentType, body] = req.url().startsWith("https://arxiv.org/abs/")
+                    ? [200, "text/html", ARXIV_ABS_PAGE]
+                    : [404, "text/plain", ""];
+                req.respond({ status, contentType, body });
+            });
+        }
         await page.goto(url, { waitUntil: "domcontentloaded" });
         const done = () => page.evaluate(() => Boolean(document.querySelector("meta[name='pm-complete-secret-html']")));
         await waitFor(`PaperMemory to store ${url}`, done, 30_000, 250);
@@ -659,7 +675,7 @@ export async function runSuite(driver) {
         await check(
             "attach_paper on a user paper adds the Project tag; delete_paper on it → not-own-addition",
             async () => {
-                await visit(driver.browser, USER_PAPER);
+                await visit(driver.browser, USER_PAPER, { cannedArxivPage: true });
                 const found = ok(await s1.call("search_papers", { query: "deep residual learning" }));
                 const paper = found.papers.find((p) => /deep residual learning/i.test(p.title));
                 assert.ok(paper, `the visited paper is not in ${JSON.stringify(found)}`);

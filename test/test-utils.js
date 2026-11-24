@@ -1232,6 +1232,41 @@ describe("paper.js", () => {
                 }
             });
 
+            it("parse-failed: the parsed paper fails validation (no author): its text never reaches the agent", async () => {
+                const parseOffline = acs.parse;
+                acs.parse = async (...args) => {
+                    const paper = await parseOffline.apply(acs, args);
+                    return { ...paper, author: "", title: "PLANTED" };
+                };
+                try {
+                    const outcome = await ingest({ url, ...agentFields });
+                    expect(outcome).toEqual({
+                        status: "failed",
+                        code: "parse-failed",
+                        message: `${NOT_ADDED}its parser for ACS (American Chemical Society) could not read the paper. This is likely a PaperMemory bug: tell the user, who can report it with this URL at ${ISSUES}.`,
+                    });
+                    expect(JSON.stringify(outcome)).not.toContain("PLANTED");
+                } finally {
+                    acs.parse = parseOffline;
+                }
+            });
+
+            it("parse-failed: arXiv's entry for the paper is incomplete (not a 404)", async () => {
+                answerAsBackground();
+                api = stubFetch([
+                    [DATACITE, notFound],
+                    [
+                        ARXIV_API,
+                        () =>
+                            atomAnswer(
+                                "<entry><id>http://arxiv.org/abs/2101.00001v2</id><published>2021-01-04T18:59:59Z</published><title>No authors</title></entry>",
+                            ),
+                    ],
+                ]);
+                const outcome = await ingest({ url: preprintUrl, ...agentFields });
+                expect(outcome.code).toBe("parse-failed");
+            });
+
             it("write-failed: the Memory's write fails", async () => {
                 const { set } = chrome.storage.local;
                 chrome.storage.local.set = (items, cb) => {
@@ -1640,6 +1675,145 @@ describe("arXiv metadata: DataCite first, else arXiv's API", () => {
         clock += 121 * 1000;
         expect(await fetchArxivMeta("2101.00003")).toEqual({ status: 429 });
         expect(asked).toBe(2);
+    });
+
+    it("reads Retry-After as an HTTP date, caps it at 10 min, and falls back to 60 s", async () => {
+        const rateLimited = (retryAfter) => {
+            const headers = retryAfter === null ? {} : { "Retry-After": retryAfter };
+            return () => new Response("Rate exceeded.", { status: 429, headers });
+        };
+        const asked = async (answer, wait) => {
+            api = stubFetch([
+                [DATACITE, notFound],
+                [ARXIV_API, answer],
+            ]);
+            await fetchArxivMeta("2101.00001");
+            api.calls.length = 0;
+            clock += wait;
+            await fetchArxivMeta("2101.00002");
+            return api.calls.some((u) => ARXIV_API.test(u));
+        };
+        const inSeconds = (n) => new Date(realNow() + clock + n * 1000).toUTCString();
+        // an HTTP date 120 s ahead: blocked at 100 s, free at 130 s
+        afterArxivLimits();
+        expect(await asked(rateLimited(inSeconds(120)), 100 * 1000)).toBe(false);
+        afterArxivLimits();
+        expect(await asked(rateLimited(inSeconds(120)), 130 * 1000)).toBe(true);
+        // days ahead (or seconds): at most 10 min
+        afterArxivLimits();
+        expect(await asked(rateLimited(inSeconds(86400)), 590 * 1000)).toBe(false);
+        afterArxivLimits();
+        expect(await asked(rateLimited("86400"), 610 * 1000)).toBe(true);
+        // unparsable, or a date in the past: 60 s
+        for (const value of ["soon", inSeconds(-3600), null]) {
+            afterArxivLimits();
+            expect(await asked(rateLimited(value), 50 * 1000)).toBe(false);
+            afterArxivLimits();
+            expect(await asked(rateLimited(value), 70 * 1000)).toBe(true);
+        }
+    });
+
+    it("keeps an organization's name, and swaps 'Last, First' for a person's only", async () => {
+        api = stubFetch([
+            [
+                DATACITE,
+                () =>
+                    dataCiteAnswer({
+                        ...attention,
+                        creators: [
+                            { name: "Brain, Google", nameType: "Organizational" },
+                            { name: "Doe, Jane", nameType: "Personal" },
+                            { name: "Smith, John" },
+                        ],
+                    }),
+            ],
+        ]);
+        expect((await fetchArxivMeta("2101.00001")).authors).toEqual([
+            "Brain, Google",
+            "Jane Doe",
+            "John Smith",
+        ]);
+    });
+
+    for (const [why, creators] of [
+        ["a blank name", [{ name: "Jane Doe" }, { name: "   " }]],
+        ["a missing name", [{ name: "Jane Doe" }, { nameType: "Personal" }]],
+        ["no creators", []],
+    ]) {
+        it(`asks arXiv's API when DataCite gives ${why}`, async () => {
+            api = stubFetch([
+                [DATACITE, () => dataCiteAnswer({ ...attention, creators })],
+                [ARXIV_API, () => atomAnswer(ARXIV_ENTRY)],
+            ]);
+            expect((await fetchArxivMeta("2101.00001")).authors).toEqual([
+                "Jane Doe",
+                "John Smith",
+            ]);
+        });
+    }
+
+    it("trims DataCite's names", async () => {
+        api = stubFetch([
+            [
+                DATACITE,
+                () =>
+                    dataCiteAnswer({
+                        ...attention,
+                        creators: [{ name: "  Jane Doe " }],
+                    }),
+            ],
+        ]);
+        expect((await fetchArxivMeta("2101.00001")).authors).toEqual(["Jane Doe"]);
+    });
+
+    it("decodes decimal and hex character references in arXiv's text, and leaves invalid ones", async () => {
+        api = stubFetch([
+            [DATACITE, notFound],
+            [
+                ARXIV_API,
+                () =>
+                    atomAnswer(
+                        ARXIV_ENTRY.replace(
+                            "Jane Doe",
+                            "Ren&#233;e &#x26; Zo&#xE9; &#x1F600; &#1114112; &amp;#38;",
+                        ),
+                    ),
+            ],
+        ]);
+        expect((await fetchArxivMeta("2101.00001")).authors[0]).toBe(
+            "Ren\u00e9e & Zo\u00e9 \u{1F600} &#1114112; &#38;",
+        );
+    });
+
+    it("tells a paper entry that is incomplete from no entry or an error entry", async () => {
+        api = stubFetch([
+            [DATACITE, notFound],
+            [
+                ARXIV_API,
+                () => atomAnswer(ARXIV_ENTRY.replace(/<author>.*<\/author>/, "")),
+            ],
+        ]);
+        expect(await fetchArxivMeta("2101.00001")).toEqual({ malformed: true });
+        api.restore();
+        afterArxivLimits();
+        api = stubFetch([
+            [DATACITE, notFound],
+            [
+                ARXIV_API,
+                () =>
+                    atomAnswer(
+                        "<entry><id>http://arxiv.org/api/errors#incorrect_id_format</id><title>Error</title></entry>",
+                    ),
+            ],
+        ]);
+        expect(await fetchArxivMeta("2101.00001")).toEqual({ status: 404 });
+        api.restore();
+        afterArxivLimits();
+        api = stubFetch([
+            [DATACITE, notFound],
+            [ARXIV_API, () => atomAnswer()],
+        ]);
+        expect(await fetchArxivMeta("2101.00001")).toEqual({ status: 404 });
     });
 
     it("asks nothing for what is not an arXiv id", async () => {

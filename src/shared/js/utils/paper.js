@@ -246,7 +246,14 @@ export const makePaper = async (is, url, tab = false, { rethrow = false } = {}) 
     const elapsed = (performance.now() - start) / 1000;
     info(`Paper parsed in ${elapsed.toFixed(2)}s`);
 
-    return await initPaper(paper);
+    // a parsed paper that fails normalization or validation: its parse failed
+    if (!rethrow) return await initPaper(paper);
+    try {
+        return await initPaper(paper);
+    } catch (e) {
+        logError("Error in initPaper:", e);
+        throw parseFailed();
+    }
 };
 
 export const mergePapers = (options = { newPaper: {}, oldPaper: {} }) => {
