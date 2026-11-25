@@ -8,10 +8,14 @@ import { fileURLToPath } from "node:url";
 
 import { parse } from "jsonc-parser";
 
+import { hasMarker } from "../src/agents.mjs";
+
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = path.join(PKG, "dist", "cli.mjs");
 const SKILLS = ["papermemory", "papermemory-setup"];
 const skillSource = (name) => fs.readFileSync(path.join(PKG, "skills", name, "SKILL.md"));
+// The papermemory skill as installs copied it before the marker existed (agent/skill/SKILL.md at 71a16e6).
+const LEGACY = fs.readFileSync(path.join(PKG, "test", "fixtures", "papermemory-71a16e6.md"));
 const CHROME_ID = "hmebhknlgddhfbbdhgplnillngljgmdi";
 const FIREFOX_ID = "{ff9cbac9-82ff-4e2b-96ae-ae0845aa85f5}";
 const tmpRoot = fs.realpathSync(os.tmpdir());
@@ -332,6 +336,102 @@ test("created config files are removed on uninstall", () => {
     assert.deepEqual(walk(home), before);
 });
 
+test("Cursor and Oh-My-Pi: comments, tabs, CRLF and spacing stay; a reinstall changes nothing; uninstall restores the file", () => {
+    const home = tempDir("pmi-home-");
+    const cursor = path.join(home, ".cursor", "mcp.json");
+    const omp = path.join(home, ".omp", "agent", "mcp.json");
+    const original = {
+        [cursor]: '{\r\n\t// my servers\r\n\t"mcpServers": {\r\n\t\t"other": {\r\n\t\t\t"command": "y"\r\n\t\t}\r\n\t}\r\n}\r\n',
+        [omp]: '{\n    /* mine */\n    "theme": "dark",\n    "mcpServers": {\n        "other": {\n            "command": "y"\n        }\n    }\n}\n',
+    };
+    for (const [f, text] of Object.entries(original)) {
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, text);
+    }
+    assert.equal(runCli(home, ["install", "--yes"]).status, 0);
+    const installed = {};
+    for (const f of [cursor, omp]) {
+        installed[f] = fs.readFileSync(f, "utf8");
+        const c = parse(installed[f]);
+        assert.deepEqual(c.mcpServers.papermemory, { command: `${bins(home)}/papermemory-mcp`, args: ["serve"] });
+        assert.deepEqual(c.mcpServers.other, { command: "y" });
+    }
+    assert.match(installed[cursor], /^\t\/\/ my servers\r$/m);
+    assert.match(installed[cursor], /^\t\t"papermemory": \{\r$/m);
+    assert.doesNotMatch(installed[cursor], /[^\r]\n|^ /m); // CRLF and tabs only
+    assert.match(installed[omp], /^ {4}\/\* mine \*\/$/m);
+    assert.match(installed[omp], /^ {8}"papermemory": \{$/m);
+
+    assert.equal(runCli(home, ["install", "--yes"]).status, 0);
+    for (const f of [cursor, omp]) assert.equal(fs.readFileSync(f, "utf8"), installed[f]);
+    assert.equal(runCli(home, ["uninstall", "--purge"]).status, 0);
+    for (const f of [cursor, omp]) assert.equal(fs.readFileSync(f, "utf8"), original[f]);
+});
+
+test("a config that cannot be parsed is never written: install and uninstall leave it as it is", () => {
+    // OpenCode's file is created by install (created: true) or the user's (created: false).
+    for (const created of [true, false]) {
+        const home = tempDir("pmi-home-");
+        const files = {
+            OpenCode: path.join(home, ".config", "opencode", "opencode.jsonc"),
+            Cursor: path.join(home, ".cursor", "mcp.json"), // the user's
+            "Oh-My-Pi": path.join(home, ".omp", "agent", "mcp.json"), // created by install
+        };
+        fs.mkdirSync(path.dirname(files.OpenCode), { recursive: true });
+        if (!created) fs.writeFileSync(files.OpenCode, '{\n  // mine\n  "theme": "dark"\n}\n');
+        fs.mkdirSync(path.dirname(files.Cursor));
+        fs.writeFileSync(files.Cursor, '{\n  "theme": "dark"\n}\n');
+        fs.mkdirSync(path.join(home, ".omp"));
+        assert.equal(runCli(home, ["install", "--yes"]).status, 0);
+        const stateFile = path.join(home, ".papermemory", "install.json");
+        assert.equal(read(stateFile).agents.opencode.created, created);
+
+        // The user's edit leaves each file without its closing brace.
+        const broken = {};
+        for (const [name, f] of Object.entries(files)) {
+            broken[name] = fs.readFileSync(f, "utf8").replace(/\}\n$/, "");
+            fs.writeFileSync(f, broken[name]);
+        }
+        const un = runCli(home, ["uninstall"]);
+        assert.equal(un.status, 1);
+        for (const [name, f] of Object.entries(files)) {
+            assert.ok(un.stderr.includes(`Could not unregister ${name}: Cannot parse ${f}`), un.stderr);
+            assert.equal(fs.readFileSync(f, "utf8"), broken[name]);
+        }
+        assert.deepEqual(Object.keys(read(stateFile).agents).sort(), ["cursor", "omp", "opencode"]);
+
+        const res = runCli(home, ["install", "--yes"]);
+        assert.equal(res.status, 1);
+        for (const [name, f] of Object.entries(files)) {
+            assert.ok(res.stderr.includes(`Could not register with ${name}: Cannot parse ${f}`), res.stderr);
+            assert.equal(fs.readFileSync(f, "utf8"), broken[name]);
+        }
+    }
+});
+
+test("OpenCode: a reinstall keeps using the file the first install wrote, while it is there", () => {
+    const home = tempDir("pmi-home-");
+    const json = path.join(home, ".config", "opencode", "opencode.json");
+    const jsonc = path.join(home, ".config", "opencode", "opencode.jsonc");
+    fs.mkdirSync(path.dirname(json), { recursive: true });
+    fs.writeFileSync(json, '{\n  "theme": "dark"\n}\n');
+    assert.equal(runCli(home, ["install", "--yes"]).status, 0);
+    assert.equal(parse(fs.readFileSync(json, "utf8")).mcp.papermemory.type, "local");
+    // The user then adds an opencode.jsonc, which a first install would choose.
+    fs.writeFileSync(jsonc, "{\n  // mine\n}\n");
+    const installed = fs.readFileSync(json, "utf8");
+    assert.equal(runCli(home, ["install", "--yes"]).status, 0);
+    assert.equal(fs.readFileSync(json, "utf8"), installed);
+    assert.equal(fs.readFileSync(jsonc, "utf8"), "{\n  // mine\n}\n");
+    assert.deepEqual(read(path.join(home, ".papermemory", "install.json")).agents.opencode, { file: json, created: false });
+
+    assert.equal(runCli(home, ["uninstall", "--purge"]).status, 0);
+    const cfg = parse(fs.readFileSync(json, "utf8"));
+    assert.equal(cfg.theme, "dark");
+    assert.equal(cfg.mcp.papermemory, undefined);
+    assert.equal(fs.readFileSync(jsonc, "utf8"), "{\n  // mine\n}\n");
+});
+
 test("pre-existing skill files are left alone, not recorded, and survive uninstall", () => {
     const home = tempDir("pmi-home-");
     const mine = SKILLS.map((name) => path.join(home, ".agents", "skills", name, "SKILL.md"));
@@ -351,8 +451,8 @@ test("pre-existing skill files are left alone, not recorded, and survive uninsta
         assert.ok(fs.readFileSync(ours[i]).equals(skillSource(name)));
     });
 
-    // A reinstall still leaves them alone; our own recorded copies are updated normally.
-    for (const f of ours) fs.writeFileSync(f, "stale\n");
+    // A reinstall still leaves them alone; our own copies, from an older version, are updated normally.
+    for (const f of ours) fs.writeFileSync(f, "---\nname: x\nmetadata:\n  managed-by: papermemory-mcp\n---\nolder\n");
     assert.equal(runCli(home, ["install"]).status, 0);
     SKILLS.forEach((name, i) => {
         assert.equal(fs.readFileSync(mine[i], "utf8"), "user skill\n");
@@ -449,11 +549,14 @@ test("a skills folder shared through symlinks gets each skill once, recorded by 
     assert.equal(fs.readFileSync(path.join(shared, "mine", "SKILL.md"), "utf8"), "user skill\n");
 });
 
-// What the earlier installer left: its copies, without the marker, recorded as ~/.agents/skills/<name>/SKILL.md.
+// What an earlier installer left, recorded as ~/.agents/skills/<name>/SKILL.md: a papermemory copy of a version it
+// shipped (without the marker), and a papermemory-setup file changed since, which is no longer PaperMemory's.
+const CHANGED = "changed since, without the marker\n";
 function olderInstall(home, shared) {
+    const text = { papermemory: LEGACY, "papermemory-setup": CHANGED };
     for (const name of SKILLS) {
         fs.mkdirSync(path.join(shared, name));
-        fs.writeFileSync(path.join(shared, name, "SKILL.md"), "older copy, without the marker\n");
+        fs.writeFileSync(path.join(shared, name, "SKILL.md"), text[name]);
     }
     const files = SKILLS.map((name) => path.join(home, ".agents", "skills", name, "SKILL.md"));
     const state = { version: "0.0.9", node: process.execPath, extensionIds: [], userDataDirs: [], files, dirs: [], manifests: [], agents: {} };
@@ -462,37 +565,129 @@ function olderInstall(home, shared) {
     return files;
 }
 
-test("entries of an older install.json that resolve to a skill file count as ours", () => {
+test("a skill file an older install.json records is ours only when it is a version PaperMemory shipped", () => {
     const home = tempDir("pmi-home-");
     const shared = sharedSkillsFolder(home);
     const old = olderInstall(home, shared);
     const res = runCli(home, ["install"]);
     assert.equal(res.status, 0, res.stderr);
-    assert.doesNotMatch(res.stdout, /Left /);
-    assert.match(res.stdout, SAME_FOLDER);
+    // the shipped version is replaced, and recorded by its real path in place of the older entry
+    const real = path.join(shared, "papermemory", "SKILL.md");
+    assert.ok(fs.readFileSync(real).equals(skillSource("papermemory")));
     const files = read(path.join(home, ".papermemory", "install.json")).files;
-    for (const name of SKILLS) {
-        const real = path.join(shared, name, "SKILL.md");
-        assert.ok(fs.readFileSync(real).equals(skillSource(name)));
-        assert.ok(files.includes(real));
-    }
-    for (const f of old) assert.ok(!files.includes(f));
+    assert.ok(files.includes(real));
+    assert.ok(!files.includes(old[0]));
+    assert.match(res.stdout, /^Installed the papermemory skill in ~\/\.agents\/skills and ~\/\.claude\/skills \(the same folder\)$/m);
+    // the changed file is left alone, recorded or not
+    assert.equal(fs.readFileSync(path.join(shared, "papermemory-setup", "SKILL.md"), "utf8"), CHANGED);
+    assert.match(
+        res.stdout,
+        /^Left .*\/\.agents\/skills\/papermemory-setup\/SKILL\.md alone: a file we did not create is already there\./m,
+    );
 
-    // Uninstalling straight from such a record removes them too, and nothing of the user's.
+    // Uninstalling straight from such a record removes the shipped version only, and nothing of the user's.
     const other = tempDir("pmi-home-");
-    olderInstall(other, sharedSkillsFolder(other));
+    const otherShared = sharedSkillsFolder(other);
+    const otherOld = olderInstall(other, otherShared);
     const un = runCli(other, ["uninstall"]);
     assert.equal(un.status, 0, un.stderr);
-    for (const name of SKILLS) assert.ok(!fs.existsSync(path.join(other, ".skills", name, "SKILL.md")));
-    assert.equal(fs.readFileSync(path.join(other, ".skills", "mine", "SKILL.md"), "utf8"), "user skill\n");
+    assert.ok(!fs.existsSync(path.join(otherShared, "papermemory", "SKILL.md")));
+    assert.equal(fs.readFileSync(path.join(otherShared, "papermemory-setup", "SKILL.md"), "utf8"), CHANGED);
+    assert.ok(un.stdout.includes(`Left ${otherOld[1]} alone: it is no longer a skill file we installed.`), un.stdout);
+    assert.equal(fs.readFileSync(path.join(otherShared, "mine", "SKILL.md"), "utf8"), "user skill\n");
+});
+
+test("a recorded skill file that now leads to a file of the user's is neither replaced nor removed", () => {
+    const home = tempDir("pmi-home-");
+    assert.equal(runCli(home, ["install", "--yes"], { fakes: ["claude"] }).status, 0);
+    const stateFile = path.join(home, ".papermemory", "install.json");
+    const recorded = path.join(home, ".claude", "skills", "papermemory", "SKILL.md");
+    assert.ok(read(stateFile).files.includes(recorded));
+    // The user then points ~/.claude/skills to a collection of theirs, which has its own papermemory skill.
+    const collection = path.join(home, "collection");
+    const theirs = path.join(collection, "papermemory", "SKILL.md");
+    fs.mkdirSync(path.dirname(theirs), { recursive: true });
+    fs.writeFileSync(theirs, "user skill\n");
+    fs.rmSync(path.join(home, ".claude", "skills"), { recursive: true });
+    fs.symlinkSync(collection, path.join(home, ".claude", "skills"));
+
+    const res = runCli(home, ["install", "--yes"], { fakes: ["claude"] });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(fs.readFileSync(theirs, "utf8"), "user skill\n");
+    assert.match(res.stdout, /^Left .*\/\.claude\/skills\/papermemory\/SKILL\.md alone: a file we did not create is already there\./m);
+
+    // An uninstall that fails (claude) keeps a record: the user's file is reported, left alone and dropped from it.
+    const bad = runCli(home, ["uninstall"], { fakes: ["claude"], failing: ["claude"] });
+    assert.equal(bad.status, 1);
+    assert.ok(bad.stdout.includes(`Left ${recorded} alone: it is no longer a skill file we installed.`), bad.stdout);
+    assert.equal(fs.readFileSync(theirs, "utf8"), "user skill\n");
+    assert.deepEqual(read(stateFile).files, []);
+    const good = runCli(home, ["uninstall"], { fakes: ["claude"] });
+    assert.equal(good.status, 0, good.stderr);
+    assert.doesNotMatch(good.stdout, /Left /);
+    assert.equal(fs.readFileSync(theirs, "utf8"), "user skill\n");
+});
+
+test("a skill file that cannot be read is left alone", () => {
+    const home = tempDir("pmi-home-");
+    assert.equal(runCli(home, ["install"]).status, 0);
+    const file = path.join(home, ".agents", "skills", "papermemory", "SKILL.md");
+    fs.chmodSync(file, 0o000);
+    const res = runCli(home, ["install"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^Left .*\/\.agents\/skills\/papermemory\/SKILL\.md alone: a file we did not create is already there\./m);
+    const un = runCli(home, ["uninstall"]);
+    assert.equal(un.status, 0, un.stderr);
+    assert.ok(un.stdout.includes(`Left ${file} alone: it is no longer a skill file we installed.`), un.stdout);
+    assert.ok(fs.existsSync(file));
+    assert.ok(!fs.existsSync(path.join(home, ".claude", "skills", "papermemory", "SKILL.md")));
+});
+
+test("PaperMemory's marker counts only as a direct child of the frontmatter's top-level metadata mapping", () => {
+    const frontmatter = (...lines) => ["---", "name: x", ...lines, "---", "body", ""].join("\n");
+    for (const name of SKILLS) assert.ok(hasMarker(skillSource(name).toString()), name);
+    for (const text of [
+        frontmatter("metadata:", "  managed-by: papermemory-mcp"),
+        frontmatter("metadata:", "    author: me", "", "    # ours", "    managed-by: papermemory-mcp"),
+        frontmatter("metadata:", '  "managed-by": "papermemory-mcp"'),
+        frontmatter("metadata:", "  managed-by: 'papermemory-mcp'"),
+        frontmatter("metadata:", "  notes: |", "    text", "  managed-by: papermemory-mcp", "license: MIT"),
+    ]) {
+        assert.ok(hasMarker(text), text);
+    }
+    for (const text of [
+        // in a block scalar
+        frontmatter("description: |", "  metadata:", "    managed-by: papermemory-mcp"),
+        frontmatter("metadata:", "  notes: |", "    managed-by: papermemory-mcp"),
+        frontmatter("metadata: >-", "  managed-by: papermemory-mcp"),
+        // nested deeper
+        frontmatter("metadata:", "  other:", "    managed-by: papermemory-mcp"),
+        frontmatter("metadata:", "  - managed-by: papermemory-mcp"),
+        // in the body
+        "---\nname: x\n---\nmetadata:\n  managed-by: papermemory-mcp\n",
+        // malformed frontmatter
+        "metadata:\n  managed-by: papermemory-mcp\n",
+        "---\nname: x\nmetadata:\n  managed-by: papermemory-mcp\n",
+        "\n---\nname: x\nmetadata:\n  managed-by: papermemory-mcp\n---\n",
+        frontmatter("metadata:", "\tmanaged-by: papermemory-mcp"),
+        frontmatter("metadata:", "  x: 1", " managed-by: papermemory-mcp"),
+        frontmatter("metadata:", "  managed-by: \"papermemory-mcp'"),
+        frontmatter("metadata:", "  managed-by: papermemory-mcp", "metadata:", "  managed-by: other"),
+        // another value
+        frontmatter("metadata:", "  managed-by: papermemory-mcp-fork"),
+    ]) {
+        assert.ok(!hasMarker(text), text);
+    }
 });
 
 test("a SKILL.md with PaperMemory's marker is ours without a record; one without it is left alone", () => {
     const home = tempDir("pmi-home-");
     const at = (d, name) => path.join(home, d, "skills", name, "SKILL.md");
     const marked = "---\nname: papermemory\ndescription: older\nmetadata:\n  author: x\n  managed-by: papermemory-mcp\n---\nolder\n";
-    // the marker in the body, not in the frontmatter
-    const unmarked = "---\nname: papermemory-setup\ndescription: mine\n---\nmetadata:\n  managed-by: papermemory-mcp\n";
+    // look-alikes: in a block scalar of the frontmatter's metadata, and in the body
+    const unmarked =
+        "---\nname: papermemory-setup\ndescription: mine\nmetadata:\n  notes: |\n    managed-by: papermemory-mcp\n---\n" +
+        "metadata:\n  managed-by: papermemory-mcp\n";
     const files = { [at(".agents", "papermemory")]: marked, [at(".claude", "papermemory")]: marked, [at(".agents", "papermemory-setup")]: unmarked };
     for (const [f, text] of Object.entries(files)) {
         fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -617,6 +812,59 @@ test("plain uninstall keeps the salt and agent keys, and a reinstall reuses them
     assert.ok(!purge.stdout.includes("Kept your"));
     assert.ok(!fs.existsSync(root));
     assert.deepEqual(walk(home), before);
+});
+
+test("uninstall removes nothing through a symlinked ~/.papermemory, with or without an install record", () => {
+    const home = tempDir("pmi-home-");
+    const shared = tempDir("pmi-shared-");
+    fs.writeFileSync(path.join(shared, "notes.txt"), "mine\n");
+    fs.symlinkSync(shared, path.join(home, ".papermemory"));
+    assert.equal(runCli(home, ["install"]).status, 0);
+    const kept = ["bin", "install.json", "notes.txt", "salt"];
+    assert.deepEqual(fs.readdirSync(shared).sort(), kept);
+
+    for (const args of [["uninstall"], ["uninstall", "--purge"]]) {
+        const un = runCli(home, args);
+        assert.equal(un.status, 1, un.stdout);
+        assert.match(un.stderr, /^Left ~\/\.papermemory alone: it is a symlink, and uninstall removes nothing through one\./m);
+        assert.ok(fs.lstatSync(path.join(home, ".papermemory")).isSymbolicLink());
+        assert.deepEqual(fs.readdirSync(shared).sort(), kept);
+        assert.equal(fs.readFileSync(path.join(shared, "notes.txt"), "utf8"), "mine\n");
+    }
+    // the skills, outside ~/.papermemory, went with the first run
+    assert.ok(!fs.existsSync(path.join(home, ".agents", "skills", "papermemory", "SKILL.md")));
+
+    fs.rmSync(path.join(shared, "install.json"));
+    const un = runCli(home, ["uninstall", "--purge"]);
+    assert.equal(un.status, 1);
+    assert.match(un.stderr, /it is a symlink/);
+    assert.deepEqual(fs.readdirSync(shared).sort(), ["bin", "notes.txt", "salt"]);
+});
+
+test("without an install record, uninstall removes only what PaperMemory creates in ~/.papermemory", () => {
+    const home = tempDir("pmi-home-");
+    const root = path.join(home, ".papermemory");
+    for (const d of ["bin", "logs", "sock", "clients/lib-1", "other-tool"]) fs.mkdirSync(path.join(root, d), { recursive: true });
+    for (const f of ["salt", "notes.txt", "bin/cli.mjs", "clients/lib-1/key.json"]) fs.writeFileSync(path.join(root, f), "x\n");
+
+    const un = runCli(home, ["uninstall"]);
+    assert.equal(un.status, 0, un.stderr);
+    assert.match(un.stdout, /^No install record found; removing only PaperMemory's files in ~\/\.papermemory \(except the salt and agent keys\)$/m);
+    assert.match(un.stdout, /^Left the other files in ~\/\.papermemory alone: PaperMemory did not create them\.$/m);
+    assert.deepEqual(fs.readdirSync(root).sort(), ["clients", "notes.txt", "other-tool", "salt"]);
+
+    const purge = runCli(home, ["uninstall", "--purge"]);
+    assert.equal(purge.status, 0, purge.stderr);
+    assert.match(purge.stdout, /^Removed PaperMemory's files from ~\/\.papermemory$/m);
+    assert.deepEqual(fs.readdirSync(root).sort(), ["notes.txt", "other-tool"]);
+
+    // with only PaperMemory's names left, --purge removes the folder
+    for (const n of ["notes.txt", "other-tool"]) fs.rmSync(path.join(root, n), { recursive: true });
+    fs.mkdirSync(path.join(root, "logs"));
+    const last = runCli(home, ["uninstall", "--purge"]);
+    assert.equal(last.status, 0, last.stderr);
+    assert.match(last.stdout, /^Removed ~\/\.papermemory$/m);
+    assert.deepEqual(walk(home), []);
 });
 
 test("uninstall rejects unknown flags", () => {

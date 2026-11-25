@@ -297,30 +297,50 @@ export async function install(args) {
 }
 
 const KEPT = ["salt", "clients"];
+// The other names PaperMemory creates in ~/.papermemory: install (bin, install.json), the wrappers and the host (logs,
+// sock).
+const OWN = ["bin", "install.json", "logs", "sock"];
 
-// Remove everything under root except `keep` (names directly under root).
-function clearRoot(root, keep) {
-    if (!fs.existsSync(root)) return;
+const isLink = (p) => fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+
+// Remove the names directly under root that `remove` accepts. Never through a symlinked ~/.papermemory: it may lead
+// to a folder that holds other files.
+function clearRoot(root, remove) {
+    if (!fs.existsSync(root) || isLink(root)) return;
     for (const name of fs.readdirSync(root)) {
-        if (!keep.includes(name)) fs.rmSync(path.join(root, name), { recursive: true, force: true });
+        if (remove(name)) fs.rmSync(path.join(root, name), { recursive: true, force: true });
     }
 }
 
-// Plain uninstall keeps the salt and the agent keys so a reinstall resumes; --purge removes them.
-function finishUninstall(ui, root, purge) {
+// Plain uninstall keeps the salt and the agent keys so a reinstall resumes; --purge removes them. Without an install
+// record (`recorded` false), ~/.papermemory may hold files PaperMemory did not create: only its own names go.
+function finishUninstall(ui, root, purge, recorded) {
+    if (isLink(root)) {
+        ui.fail(
+            "Left ~/.papermemory alone: it is a symlink, and uninstall removes nothing through one. " +
+                `Remove PaperMemory's files there yourself: ${and(purge ? [...OWN, ...KEPT] : OWN)}.`,
+        );
+        process.exitCode = 1;
+        return;
+    }
     const existed = fs.existsSync(root);
+    const ours = (name) => recorded || OWN.includes(name) || KEPT.includes(name);
+    clearRoot(root, (name) => ours(name) && (purge || !KEPT.includes(name)));
     if (purge) {
-        fs.rmSync(root, { recursive: true, force: true });
-        if (existed) ui.step("Removed ~/.papermemory");
+        rmdirsIfEmpty([root]);
+        const gone = !fs.existsSync(root);
+        if (existed) ui.step(gone ? "Removed ~/.papermemory" : "Removed PaperMemory's files from ~/.papermemory");
+    } else if (existed) {
+        ui.step("Removed the agent tools from ~/.papermemory");
+    }
+    if (fs.existsSync(root) && fs.readdirSync(root).some((name) => !ours(name))) {
+        ui.info("Left the other files in ~/.papermemory alone: PaperMemory did not create them.");
+    }
+    if (purge) {
         ui.info(
             "Agents you paired are still listed in PaperMemory's options \u2192 Agent access \u2192 Paired clients: revoke them there.",
         );
-        ui.outro("Uninstalled PaperMemory agent access");
-        return;
-    }
-    clearRoot(root, KEPT);
-    if (existed) ui.step("Removed the agent tools from ~/.papermemory");
-    if (KEPT.some((n) => fs.existsSync(path.join(root, n)))) {
+    } else if (KEPT.some((n) => fs.existsSync(path.join(root, n)))) {
         ui.info(
             "Kept your PaperMemory pairing keys and project salt in ~/.papermemory so a reinstall picks up where you left off. " +
                 "Run `npx -y papermemory-mcp uninstall --purge` to remove them too.",
@@ -337,8 +357,9 @@ export async function uninstall(args) {
     ui.intro(`papermemory-mcp ${HOST_VERSION}`);
     const state = loadState(stateFile);
     if (!state) {
-        ui.info(`No install record found; removing only ~/.papermemory${purge ? "" : " (except the salt and agent keys)"}`);
-        finishUninstall(ui, root, purge);
+        const kept = purge ? "" : " (except the salt and agent keys)";
+        ui.info(`No install record found; removing only PaperMemory's files in ~/.papermemory${kept}`);
+        finishUninstall(ui, root, purge, false);
         return;
     }
     const left = [];
@@ -375,14 +396,16 @@ export async function uninstall(args) {
     if (browsers.length) ui.step(`Removed the host manifest for ${and(browsers)}`);
     const removed = skills.removed;
     if (removed.length) ui.step(`Removed the ${and(removed)} skill${removed.length > 1 ? "s" : ""}`);
+    // Recorded, but not ours (any more): left alone, and dropped from the record (only `files` is kept below).
+    for (const file of skills.foreign) ui.warn(`Left ${file} alone: it is no longer a skill file we installed.`);
     if (left.length === 0) {
-        finishUninstall(ui, root, purge);
+        finishUninstall(ui, root, purge, true);
         return;
     }
     // Keep only what remains, so a rerun finishes the cleanup; everything else under root goes
     // (except the salt and agent keys on a plain uninstall).
     saveState(stateFile, { ...state, agents, files, dirs: state.dirs.filter((d) => fs.existsSync(d)) });
-    clearRoot(root, purge ? ["install.json"] : ["install.json", ...KEPT]);
+    clearRoot(root, (name) => name !== "install.json" && (purge || !KEPT.includes(name)));
     ui.fail(`Not removed: ${left.join(", ")}. Fix the problem and run uninstall again.`);
     process.exitCode = 1;
 }
