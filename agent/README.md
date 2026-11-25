@@ -34,6 +34,8 @@ See the [Agent access guide](https://papermemory.org/agents/) for details.
 
 For contributors. `papermemory-mcp` is not on npm until it is released, so `npx -y papermemory-mcp install` does not work yet: build from your clone and run the CLI from it.
 
+To add support for a new agent, follow the `add-agent-harness` skill (`.claude/skills/add-agent-harness/SKILL.md` in the repository).
+
 1. Build the extension and the agent tools:
 
     ```sh
