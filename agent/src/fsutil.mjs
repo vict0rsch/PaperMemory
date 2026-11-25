@@ -40,6 +40,18 @@ export function addUnique(list, item) {
     if (!list.includes(item)) list.push(item);
 }
 
+/** `p` with every symlink resolved: the real path of its deepest existing ancestor, plus the missing rest. */
+export function realPath(p) {
+    const rest = [];
+    for (let d = p; ; d = path.dirname(d)) {
+        try {
+            return path.join(fs.realpathSync(d), ...rest);
+        } catch {
+            rest.unshift(path.basename(d));
+        }
+    }
+}
+
 /** Absolute path of an executable named `name` on PATH, or null. */
 export function which(name) {
     for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {

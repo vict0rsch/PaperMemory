@@ -9,13 +9,20 @@ export const FIREFOX_EXTENSION_ID = "{ff9cbac9-82ff-4e2b-96ae-ae0845aa85f5}";
 
 // Roots under ~/Library/Application Support. Only Chrome and Firefox are tested.
 const ROOTS = [
-    { root: "Google/Chrome", firefox: false },
-    { root: "Google/Chrome for Testing", firefox: false },
-    { root: "Chromium", firefox: false },
-    { root: "BraveSoftware/Brave-Browser", firefox: false },
-    { root: "Microsoft Edge", firefox: false },
-    { root: "Mozilla", firefox: true },
+    { root: "Google/Chrome", name: "Chrome", firefox: false },
+    { root: "Google/Chrome for Testing", name: "Chrome for Testing", firefox: false },
+    { root: "Chromium", name: "Chromium", firefox: false },
+    { root: "BraveSoftware/Brave-Browser", name: "Brave", firefox: false },
+    { root: "Microsoft Edge", name: "Edge", firefox: false },
+    { root: "Mozilla", name: "Firefox", firefox: true },
 ];
+
+/** The browser that reads the host manifests of `dir` (a NativeMessagingHosts folder), for messages. */
+export function browserName(home, dir) {
+    const parent = path.dirname(dir);
+    const root = ROOTS.find((r) => path.join(home, "Library", "Application Support", r.root) === parent);
+    return root?.name ?? `Chrome (--user-data-dir ${parent})`;
+}
 
 /** Manifest directories to write: one per existing browser root, plus each --user-data-dir. */
 export function manifestTargets(home, userDataDirs = []) {

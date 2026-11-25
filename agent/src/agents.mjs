@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { applyEdits, modify, parse } from "jsonc-parser";
 
-import { addUnique, mkdirRecorded, which, writeFileAtomic } from "./fsutil.mjs";
+import { mkdirRecorded, realPath, which, writeFileAtomic } from "./fsutil.mjs";
 
 const FORMAT = { insertSpaces: true, tabSize: 2 };
 
@@ -170,22 +170,92 @@ export function skillDirs(home, name) {
     ];
 }
 
+export const isSkillFile = (file) => path.basename(file) === "SKILL.md";
+
+// The shipped skills carry this in their frontmatter (`metadata` of the Agent Skills format): a SKILL.md with it is
+// PaperMemory's, from this install or an older one, also when install.json does not list it.
+const MARKER_RE = /^metadata:\n(?:[ \t]+.*\n)*?[ \t]+managed-by: papermemory-mcp\n/m;
+
+function hasMarker(file) {
+    try {
+        const frontmatter = /^---\n([\s\S]*?\n)---\n/.exec(fs.readFileSync(file, "utf8"))?.[1];
+        return MARKER_RE.test(frontmatter ?? "");
+    } catch {
+        return false;
+    }
+}
+
+/** The symlink that a skill folder, or its SKILL.md, is: install and uninstall never go through one. */
+function linkIn(dir) {
+    return [dir, path.join(dir, "SKILL.md")].find((p) => lstat(p)?.isSymbolicLink());
+}
+
+function writeSkill({ dir, real, recorded, skillSource, state }) {
+    const link = linkIn(dir);
+    if (link) return { dir, status: "symlink", link };
+    if (lstat(real) && !recorded.has(real) && !hasMarker(real)) return { dir, status: "foreign" };
+    try {
+        mkdirRecorded(path.dirname(real), state);
+        writeFileAtomic(real, fs.readFileSync(skillSource), 0o644);
+        // Record the real path, in place of older entries that resolve to it.
+        state.files = [...state.files.filter((f) => realPath(f) !== real), real];
+        return { dir, status: "written" };
+    } catch (error) {
+        return { dir, status: "failed", error };
+    }
+}
+
+/**
+ * Copy one skill to its folders (skillDirs), each real file once: ~/.agents/skills and ~/.claude/skills can be the
+ * same folder through symlinks. A SKILL.md already there is replaced only when it is ours: recorded in state (an
+ * older entry may resolve to it) or carrying the marker. Returns { dir, status } per folder, in skillDirs order:
+ * "written", "same" (the file written for another folder), "foreign" (a file we did not create), "symlink" (with
+ * `link`) or "failed" (with `error`). A folder whose file another folder already left alone is not repeated.
+ */
 export function copySkill({ home, name, skillSource, state }) {
-    for (const dir of skillDirs(home, name)) {
-        const dest = path.join(dir, "SKILL.md");
-        const dirLink = lstat(dir)?.isSymbolicLink();
-        // state.files holds only what an earlier install recorded as ours (the new copy is added below).
-        if (dirLink || (lstat(dest) && !state.files.includes(dest))) {
-            console.log(
-                `Left ${dirLink ? dir : dest} alone: ${dirLink ? "it is a symlink" : "a file we did not create is already there"}. ` +
-                    `The ${name} skill would go in ${dest}; copy ${skillSource} there yourself if you want it.`,
-            );
+    const dirs = skillDirs(home, name);
+    const recorded = new Set(state.files.map(realPath));
+    const first = new Map(); // real file -> status of the first folder that reached it
+    const outcomes = new Map();
+    // Folders behind a symlink last: they count only when another folder writes the same file.
+    for (const dir of [...dirs.filter((d) => !linkIn(d)), ...dirs.filter((d) => linkIn(d))]) {
+        const real = realPath(path.join(dir, "SKILL.md"));
+        if (first.has(real)) {
+            if (first.get(real) === "written") outcomes.set(dir, { dir, status: "same" });
             continue;
         }
-        mkdirRecorded(dir, state);
-        writeFileAtomic(dest, fs.readFileSync(skillSource), 0o644);
-        addUnique(state.files, dest);
+        const outcome = writeSkill({ dir, real, recorded, skillSource, state });
+        first.set(real, outcome.status);
+        outcomes.set(dir, outcome);
     }
+    return dirs.filter((d) => outcomes.has(d)).map((d) => outcomes.get(d));
+}
+
+/**
+ * Remove the SKILL.md files that are ours: recorded in state (resolved), or carrying the marker in a skill folder.
+ * Never through a symlinked skill folder or SKILL.md, each real file once, never another file. Returns the names of
+ * the skills removed and the files that could not be ({ file, error }).
+ */
+export function removeSkills({ home, state }) {
+    const marked = SKILLS.flatMap((name) => skillDirs(home, name))
+        .map((dir) => path.join(dir, "SKILL.md"))
+        .filter(hasMarker);
+    const candidates = [...state.files.filter(isSkillFile), ...marked].filter((f) => !linkIn(path.dirname(f)));
+    const seen = new Set();
+    const removed = new Set();
+    const failed = [];
+    for (const file of candidates) {
+        const real = realPath(file);
+        if (seen.has(real) || !lstat(real)) continue;
+        seen.add(real);
+        try {
+            fs.rmSync(real);
+            removed.add(path.basename(path.dirname(real)));
+        } catch (error) {
+            failed.push({ file, error });
+        }
+    }
+    return { removed: [...removed], failed };
 }
 
 function lstat(p) {

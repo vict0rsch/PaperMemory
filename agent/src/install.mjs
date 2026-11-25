@@ -2,12 +2,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import readline from "node:readline";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { SKILLS, agentDefs, copySkill } from "./agents.mjs";
-import { manifestTargets, writeManifests } from "./browsers.mjs";
+import { HOST_VERSION } from "../host/host.mjs";
+import { SKILLS, agentDefs, copySkill, isSkillFile, removeSkills } from "./agents.mjs";
+import { browserName, manifestTargets, writeManifests } from "./browsers.mjs";
 import { rmdirsIfEmpty, writeFileAtomic } from "./fsutil.mjs";
 
 const EXTENSION_ID_RE = /^[a-p]{32}$/;
@@ -105,26 +105,82 @@ function createSalt(root) {
     }
 }
 
-// One shared readline; EOF (no TTY) answers every later question with "" (= No).
-function makePrompter() {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const lines = [];
-    const waiting = [];
-    let closed = false;
-    rl.on("line", (line) => (waiting.length ? waiting.shift()(line) : lines.push(line)));
-    rl.on("close", () => {
-        closed = true;
-        waiting.splice(0).forEach((w) => w(""));
-    });
+// Plain lines (no prompt, no ANSI) unless `styled`. @clack/prompts is loaded only then, so never in `serve`, which
+// imports this module.
+async function makeUi(styled) {
+    if (!styled) {
+        return {
+            intro: (title) => console.log(title),
+            step: (msg) => console.log(msg),
+            info: (msg) => console.log(msg),
+            warn: (msg) => console.log(msg),
+            error: (msg) => console.error(msg),
+            note: (msg, title) => console.log(`\n${title}\n${msg}\n`),
+            outro: (msg) => console.log(msg),
+            fail: (msg) => console.error(msg),
+        };
+    }
+    const p = await import("@clack/prompts");
     return {
-        ask(question) {
-            process.stdout.write(question);
-            if (lines.length) return Promise.resolve(lines.shift());
-            if (closed) return Promise.resolve("");
-            return new Promise((resolve) => waiting.push(resolve));
-        },
-        close: () => rl.close(),
+        p,
+        intro: (title) => p.intro(title),
+        step: (msg) => p.log.success(msg),
+        info: (msg) => p.log.info(msg),
+        warn: (msg) => p.log.warn(msg),
+        error: (msg) => p.log.error(msg),
+        note: (msg, title) => p.note(msg, title),
+        outro: (msg) => p.outro(msg),
+        fail: (msg) => p.cancel(msg),
     };
+}
+
+/** "a", "a and b", "a, b and c" */
+function and(list) {
+    return list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : (list[0] ?? "");
+}
+
+const tilde = (home, p) => (p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p);
+
+// One line per group of skills installed in the same folders, then what was left alone or failed.
+function reportSkills(ui, home, skills) {
+    const installed = new Map(); // folders -> skill names
+    const problems = []; // [ui method, message]
+    for (const { name, source, outcomes } of skills) {
+        const here = outcomes.filter((o) => o.status === "written" || o.status === "same");
+        if (here.length) {
+            const same = here.some((o) => o.status === "same") ? " (the same folder)" : "";
+            const where = and(here.map((o) => tilde(home, path.dirname(o.dir)))) + same;
+            installed.set(where, [...(installed.get(where) ?? []), name]);
+        }
+        for (const { dir, status, link, error } of outcomes) {
+            const dest = path.join(dir, "SKILL.md");
+            const yourself = `The ${name} skill would go in ${dest}; copy ${source} there yourself if you want it.`;
+            if (status === "foreign") {
+                problems.push(["warn", `Left ${dest} alone: a file we did not create is already there. ${yourself}`]);
+            } else if (status === "symlink") {
+                problems.push(["warn", `Left ${link} alone: it is a symlink. ${yourself}`]);
+            } else if (status === "failed") {
+                problems.push(["error", `Could not install the ${name} skill in ${dest}: ${error.message}`]);
+            }
+        }
+    }
+    for (const [where, names] of installed) {
+        ui.step(`Installed the ${and(names)} skill${names.length > 1 ? "s" : ""} in ${where}`);
+    }
+    for (const [method, message] of problems) ui[method](message);
+    if (problems.some(([method]) => method === "error")) process.exitCode = 1;
+}
+
+function nextSteps({ browsers, extensionIds }) {
+    const where = browsers.length ? ` in ${and(browsers)}` : "";
+    return [
+        extensionIds.length
+            ? `1. Enable or reload PaperMemory in chrome://extensions\n   (ID ${extensionIds.join(", ")}).`
+            : "1. Enable the PaperMemory extension in your browser, or reload it.",
+        `2. In PaperMemory's options, section Agent access, turn on\n   "Enable Agent access"${where}.`,
+        "3. Start a new agent session.",
+        '4. Ask the agent to "connect to PaperMemory".',
+    ].join("\n");
 }
 
 export async function install(args) {
@@ -162,6 +218,33 @@ export async function install(args) {
         return;
     }
 
+    const ui = await makeUi(!flags.yes && process.stdin.isTTY && process.stdout.isTTY);
+    ui.intro(`papermemory-mcp ${HOST_VERSION}`);
+
+    // Ask before changing anything, so that cancelling leaves everything as it was.
+    let chosen = flags.yes ? detected : [];
+    if (detected.length === 0) {
+        ui.warn(`Found no agent to register (looked for ${and(agentDefs(home).map((a) => a.name))})`);
+    } else if (ui.p) {
+        const keys = await ui.p.multiselect({
+            message: "Register PaperMemory with which agents? (Space toggles, Enter confirms)",
+            options: detected.map((a) => ({ value: a.key, label: a.name })),
+            initialValues: detected.map((a) => a.key),
+            required: false,
+        });
+        if (ui.p.isCancel(keys)) {
+            ui.fail("Install cancelled: nothing was changed");
+            process.exitCode = 1;
+            return;
+        }
+        chosen = detected.filter((a) => keys.includes(a.key));
+    } else if (!flags.yes) {
+        ui.info(
+            `Did not register PaperMemory with ${and(detected.map((a) => a.name))}: there is no terminal to ask in. ` +
+                "Run the install in a terminal, or add --yes to register them all.",
+        );
+    }
+
     const prev = loadState(stateFile);
     const state = {
         version,
@@ -174,33 +257,43 @@ export async function install(args) {
         agents: prev?.agents ?? {},
     };
 
-    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-    installBin({ bin, srcCli, srcHost, node: state.node });
-    createSalt(root);
-    writeManifests(targets, { wrapperPath: path.join(bin, "papermemory-host"), extensionIds: state.extensionIds }, state);
-    saveState(stateFile, state);
-    console.log(`Installed the PaperMemory host in ${bin}`);
-
-    const prompter = flags.yes ? null : makePrompter();
     try {
-        for (const agent of detected) {
-            const yes = flags.yes || /^y(es)?$/i.test((await prompter.ask(`Register PaperMemory with ${agent.name}? [y/N] `)).trim());
-            if (!yes) continue;
-            try {
-                state.agents[agent.key] = agent.register({ abs: bin, state });
-                saveState(stateFile, state);
-                console.log(`Registered PaperMemory with ${agent.name}`);
-            } catch (err) {
-                console.error(`Could not register with ${agent.name}: ${err.message}`);
-                process.exitCode = 1;
-            }
+        fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+        installBin({ bin, srcCli, srcHost, node: state.node });
+        createSalt(root);
+        ui.step(`Installed the PaperMemory host in ${bin}`);
+        writeManifests(targets, { wrapperPath: path.join(bin, "papermemory-host"), extensionIds: state.extensionIds }, state);
+        saveState(stateFile, state);
+    } catch (err) {
+        ui.fail(err.message);
+        process.exitCode = 1;
+        return;
+    }
+    const browsers = [...new Set(targets.map((t) => browserName(home, t.dir)))];
+    if (browsers.length) ui.step(`Wrote the host manifest for ${and(browsers)}`);
+    else ui.warn("Wrote no host manifest: found no browser. Install Chrome or Firefox, then run the install again.");
+
+    for (const agent of chosen) {
+        try {
+            state.agents[agent.key] = agent.register({ abs: bin, state });
+            saveState(stateFile, state);
+            ui.step(`Registered PaperMemory with ${agent.name}`);
+        } catch (err) {
+            ui.error(`Could not register with ${agent.name}: ${err.message}`);
+            process.exitCode = 1;
         }
-    } finally {
-        prompter?.close();
     }
 
-    for (const name of SKILLS) copySkill({ home, name, skillSource: skillSource(name), state });
+    const skills = SKILLS.map((name) => {
+        const source = skillSource(name);
+        return { name, source, outcomes: copySkill({ home, name, skillSource: source, state }) };
+    });
     saveState(stateFile, state);
+    reportSkills(ui, home, skills);
+
+    ui.note(nextSteps({ browsers, extensionIds: state.extensionIds }), "Next steps");
+    if (process.exitCode) ui.fail("Some steps failed (see above): fix them, then run the install again.");
+    else ui.outro("PaperMemory's agent tools are installed");
 }
 
 const KEPT = ["salt", "clients"];
@@ -214,33 +307,38 @@ function clearRoot(root, keep) {
 }
 
 // Plain uninstall keeps the salt and the agent keys so a reinstall resumes; --purge removes them.
-function finishUninstall(root, purge) {
+function finishUninstall(ui, root, purge) {
+    const existed = fs.existsSync(root);
     if (purge) {
         fs.rmSync(root, { recursive: true, force: true });
-        console.log("Uninstalled PaperMemory agent access");
-        console.log(
+        if (existed) ui.step("Removed ~/.papermemory");
+        ui.info(
             "Agents you paired are still listed in PaperMemory's options \u2192 Agent access \u2192 Paired clients: revoke them there.",
         );
+        ui.outro("Uninstalled PaperMemory agent access");
         return;
     }
     clearRoot(root, KEPT);
-    console.log("Uninstalled PaperMemory agent access");
+    if (existed) ui.step("Removed the agent tools from ~/.papermemory");
     if (KEPT.some((n) => fs.existsSync(path.join(root, n)))) {
-        console.log(
+        ui.info(
             "Kept your PaperMemory pairing keys and project salt in ~/.papermemory so a reinstall picks up where you left off. " +
                 "Run `npx -y papermemory-mcp uninstall --purge` to remove them too.",
         );
     }
+    ui.outro("Uninstalled PaperMemory agent access");
 }
 
-export function uninstall(args) {
+export async function uninstall(args) {
     assertMac();
     const { purge } = parseFlags(args, { purge: { type: "boolean" } });
     const { home, root, stateFile } = homePaths();
+    const ui = await makeUi(process.stdin.isTTY && process.stdout.isTTY);
+    ui.intro(`papermemory-mcp ${HOST_VERSION}`);
     const state = loadState(stateFile);
     if (!state) {
-        console.log(`No install record found; removing only ~/.papermemory${purge ? "" : " (except the salt and agent keys)"}`);
-        finishUninstall(root, purge);
+        ui.info(`No install record found; removing only ~/.papermemory${purge ? "" : " (except the salt and agent keys)"}`);
+        finishUninstall(ui, root, purge);
         return;
     }
     const left = [];
@@ -249,32 +347,43 @@ export function uninstall(args) {
         if (!state.agents[agent.key]) continue;
         try {
             agent.unregister(state.agents[agent.key]);
+            ui.step(`Removed PaperMemory from ${agent.name}`);
         } catch (err) {
-            console.error(`Could not unregister ${agent.name}: ${err.message}`);
+            ui.error(`Could not unregister ${agent.name}: ${err.message}`);
             agents[agent.key] = state.agents[agent.key];
             left.push(`${agent.name} registration`);
         }
     }
     const files = [];
-    for (const f of state.files) {
+    const skills = removeSkills({ home, state });
+    for (const { file, error } of skills.failed) {
+        ui.error(`Could not remove ${file}: ${error.message}`);
+        files.push(file);
+        left.push(file);
+    }
+    for (const f of state.files.filter((f) => !isSkillFile(f))) {
         try {
             fs.rmSync(f, { force: true });
         } catch (err) {
-            console.error(`Could not remove ${f}: ${err.message}`);
+            ui.error(`Could not remove ${f}: ${err.message}`);
             files.push(f);
             left.push(f);
         }
     }
     rmdirsIfEmpty(state.dirs);
+    const browsers = state.manifests.filter((m) => !files.includes(m.file)).map((m) => browserName(home, path.dirname(m.file)));
+    if (browsers.length) ui.step(`Removed the host manifest for ${and(browsers)}`);
+    const removed = skills.removed;
+    if (removed.length) ui.step(`Removed the ${and(removed)} skill${removed.length > 1 ? "s" : ""}`);
     if (left.length === 0) {
-        finishUninstall(root, purge);
+        finishUninstall(ui, root, purge);
         return;
     }
     // Keep only what remains, so a rerun finishes the cleanup; everything else under root goes
     // (except the salt and agent keys on a plain uninstall).
     saveState(stateFile, { ...state, agents, files, dirs: state.dirs.filter((d) => fs.existsSync(d)) });
     clearRoot(root, purge ? ["install.json"] : ["install.json", ...KEPT]);
-    console.error(`Not removed: ${left.join(", ")}. Fix the problem and run uninstall again.`);
+    ui.fail(`Not removed: ${left.join(", ")}. Fix the problem and run uninstall again.`);
     process.exitCode = 1;
 }
 

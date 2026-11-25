@@ -1,6 +1,8 @@
 ---
 name: papermemory-setup
 description: Set up, connect or troubleshoot PaperMemory's agent tools with the user, one step at a time. Use when the user wants to install or connect PaperMemory, asks you to set yourself up or connect to PaperMemory, when the PaperMemory tools are missing, or when a PaperMemory tool fails because no library is connected, the install is incomplete, the client must pair again, Agent access is off or the protocol is outdated.
+metadata:
+  managed-by: papermemory-mcp
 ---
 
 # PaperMemory setup
@@ -11,7 +13,7 @@ PaperMemory is a browser extension that keeps the user's research papers (their 
 
 - Find the first missing step below, explain it in plain words and wait for the user to do it. One step at a time.
 - After each step, run its check before you go on.
-- Never run `install` or `uninstall`, and never edit an agent's configuration, without the user's explicit OK. Prefer that the user runs `npx -y papermemory-mcp install` in their own terminal: it asks one question per agent (answer `y`), which you cannot answer for them.
+- Never run `install` or `uninstall`, and never edit an agent's configuration, without the user's explicit OK. Prefer that the user runs `npx -y papermemory-mcp install` in their own terminal: it lists the agents it finds and the user ticks theirs, which you cannot do for them. `--yes` registers every agent it finds, without asking.
 - Read-only checks are fine: `~/.papermemory/bin/papermemory-mcp libraries`, `claude mcp list`, `codex mcp list`.
 
 ## Diagnose
@@ -41,7 +43,7 @@ No PaperMemory tools at all: check `claude mcp list` or `codex mcp list` (or the
 
 ## Steps
 
-1. **Install.** Needs macOS and Node.js 18 or newer (`node -v`). The user runs `npx -y papermemory-mcp install` and answers `y` for their agent. Check: `~/.papermemory/bin/papermemory-mcp libraries` runs (it prints `[]` until step 2) and the agent's MCP list shows `papermemory`. A newly registered agent needs a new session.
+1. **Install.** Needs macOS and Node.js 18 or newer (`node -v`). The user runs `npx -y papermemory-mcp install` and ticks their agent in the list (`--yes` registers every agent it finds). Check: `~/.papermemory/bin/papermemory-mcp libraries` runs (it prints `[]` until step 2) and the agent's MCP list shows `papermemory`. A newly registered agent needs a new session.
 2. **Turn on Agent access.** PaperMemory's options page, section Agent access: turn on "Enable Agent access", then click Allow in the browser's permission prompt (it also asks to display notifications, which announce pairing requests). Chrome reloads PaperMemory and reopens the options page. Check: the status under the switch says "Connected", and `libraries` lists the Library. Other statuses:
     - "PaperMemory agent tools not installed": step 1, also after installing a new browser. For a Chrome started with `--user-data-dir <dir>`, install with `--user-data-dir <dir>`.
     - "PaperMemory agent tools outdated": `npx -y papermemory-mcp@latest install`.
