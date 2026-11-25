@@ -56,36 +56,64 @@ You do this once per Mac, in the Terminal. On this page, `~` means your home fol
 
     `npx` comes with Node.js. It downloads PaperMemory's agent tools and runs their installer. `-y` lets it download without asking first.
 
-2. Answer the questions. The installer asks one question for each agent it finds on your Mac:
+2. Choose your agents. The installer lists the agents it finds on your Mac, all ticked:
 
     ```text
-    Register PaperMemory with Claude Code? [y/N]
+    ◆  Register PaperMemory with which agents? (Space toggles, Enter confirms)
+    │  ◼ Claude Code
+    │  ◼ Codex
+    │  ◼ Cursor
+    └
     ```
 
-    Type `y` and press ++enter++ for each agent you want to use with PaperMemory. Pressing ++enter++ alone means no: the capital `N` shows the default.
+    Press ++enter++ to register PaperMemory with all of them. To leave an agent out, move to it with the arrow keys and press ++space++ to untick it, then press ++enter++. ++esc++ or ++ctrl+c++ stops the installer before it changes anything.
 
-    It only asks about the agents it finds:
+    It only lists the agents it finds:
 
     - Claude Code and Codex, when their `claude` and `codex` commands work in this Terminal.
     - OpenCode, when the `opencode` command works or the `~/.config/opencode` folder exists.
     - Cursor, when the `~/.cursor` folder exists (Cursor creates it the first time it runs).
     - Oh-My-Pi, when the `omp` command works or the `~/.omp` folder exists.
 
-3. Read what it prints. A typical run looks like this:
+3. Read what it prints. A typical run, with Codex unticked, looks like this:
 
     ```text
-    Installed the PaperMemory host in /Users/you/.papermemory/bin
-    Register PaperMemory with Claude Code? [y/N] y
-    Registered PaperMemory with Claude Code
-    Register PaperMemory with Codex? [y/N] n
+    ┌  papermemory-mcp 0.1.0
+    │
+    ◇  Register PaperMemory with which agents? (Space toggles, Enter confirms)
+    │  Claude Code, Cursor
+    │
+    ◆  Installed the PaperMemory host in /Users/you/.papermemory/bin
+    │
+    ◆  Wrote the host manifest for Chrome and Firefox
+    │
+    ◆  Registered PaperMemory with Claude Code
+    │
+    ◆  Registered PaperMemory with Cursor
+    │
+    ◆  Installed the papermemory and papermemory-setup skills in ~/.agents/skills and ~/.claude/skills
+    │
+    ◇  Next steps ─────────────────────────────────────────────────────────╮
+    │                                                                      │
+    │  1. Enable the PaperMemory extension in your browser, or reload it.  │
+    │  2. In PaperMemory's options, section Agent access, turn on          │
+    │     "Enable Agent access" in Chrome and Firefox.                     │
+    │  3. Start a new agent session.                                       │
+    │  4. Ask the agent to "connect to PaperMemory".                       │
+    │                                                                      │
+    ├──────────────────────────────────────────────────────────────────────╯
+    │
+    └  PaperMemory's agent tools are installed
     ```
 
-    If a line starts with `Could not register with` or `Left`, see [Troubleshooting](#in-the-terminal).
+    The next steps are the rest of this guide. If a line starts with `Could not register with` or `Left`, see [Troubleshooting](#in-the-terminal).
 
 !!! tip "Two options"
 
     - `npx -y papermemory-mcp install --yes` registers every agent it finds, without asking.
     - `npx -y papermemory-mcp install --dry-run` prints what it would do, and changes nothing.
+
+    Run without a terminal, for example by an agent, the installer asks nothing and prints plain lines: it registers no agent unless you add `--yes`.
 
 ### What the installer creates
 
@@ -99,7 +127,7 @@ You do this once per Mac, in the Terminal. On this page, `~` means your home fol
 | Cursor | A `papermemory` entry in `~/.cursor/mcp.json`. |
 | OpenCode | A `papermemory` entry in `~/.config/opencode/opencode.jsonc` (or in `opencode.json` if that is the file you have). |
 | Oh-My-Pi | A `papermemory` entry in `~/.omp/agent/mcp.json`. |
-| `~/.agents/skills/` and `~/.claude/skills/` | Two skills, instructions that agents read: `papermemory` (how to use PaperMemory) and `papermemory-setup` (how to help you fix the connection). |
+| `~/.agents/skills/` and `~/.claude/skills/` | Two skills, instructions that agents read: `papermemory` (how to use PaperMemory) and `papermemory-setup` (how to help you fix the connection). If the two folders are one (one links to the other, or both to a third), each skill is written once. Their header says `managed-by: papermemory-mcp`: that is how a later install or uninstall recognizes them. |
 
 Later, the agent tools add `~/.papermemory/clients/` (one key per agent you allow), `~/.papermemory/sock/` (where agents find connected browsers) and `~/.papermemory/logs/` (which program ran, operation names and outcomes; never paper contents or keys).
 
@@ -445,7 +473,7 @@ In both cases, run:
 npx -y papermemory-mcp@latest install
 ```
 
-It replaces the copy in `~/.papermemory/bin`, and asks again about each agent: `y` replaces PaperMemory's entry, `n` leaves it as it is. It keeps your pairings and your projects. Nothing updates by itself: the agent tools change only when you run this command.
+It replaces the copy in `~/.papermemory/bin` and lists your agents again: a ticked agent gets PaperMemory's entry replaced, an unticked one keeps it as it is. It keeps your pairings and your projects. Nothing updates by itself: the agent tools change only when you run this command.
 
 Then:
 
@@ -463,7 +491,7 @@ Different versions work together as long as they share a protocol version, the l
 npx -y papermemory-mcp uninstall
 ```
 
-It removes what the installer created: the agent registrations, the browser files, the two skills, the settings files it created (when nothing else is in them) and the programs in `~/.papermemory`. It prints `Uninstalled PaperMemory agent access`.
+It removes what the installer created: the agent registrations, the browser files, the two skills (also a copy an older install left there, recognized by its `managed-by: papermemory-mcp` line), the settings files it created (when nothing else is in them) and the programs in `~/.papermemory`. It lists what it removed and ends with `Uninstalled PaperMemory agent access`.
 
 It keeps the agents' keys (`~/.papermemory/clients`) and the project salt (`~/.papermemory/salt`), and tells you so:
 
@@ -504,10 +532,11 @@ Fix the problem, here by running the command in a Terminal where `claude` works,
 | --- | --- | --- |
 | `command not found: npx` (or `node`) | Node.js is not installed, or this Terminal window was opened before you installed it. | Install Node.js 18 or newer (see [Before you start](#before-you-start)), then open a new Terminal window. |
 | `Windows/Linux are not supported yet` | Agent access works on macOS only, for now. | None yet. |
-| The installer does not ask about your agent. | It did not find the agent (see [Step 1](#step-1-install-the-agent-tools)). | Open a Terminal where the agent's command works (for example `claude --version`), or start Cursor once. Then run the install again. |
+| Your agent is not in the installer's list, or `Found no agent to register`. | It did not find the agent (see [Step 1](#step-1-install-the-agent-tools)). | Open a Terminal where the agent's command works (for example `claude --version`), or start Cursor once. Then run the install again. |
+| `Did not register PaperMemory with <agents>: there is no terminal to ask in.` | The installer ran without a terminal (for example, an agent ran it), so it could not show the list of agents. The rest of the install worked. | Run the install in the Terminal, or add `--yes` to register every agent it finds. |
 | `Could not register with <agent>: ...` | The agent's own command, or its settings file, failed. The rest of the install worked. | Read the end of the message and fix the problem. If it says `Cannot parse` and a file, that file has a syntax error. Then run the install again. |
-| `Left <path> alone: a file we did not create is already there.` | A skill file that PaperMemory did not create is already there. PaperMemory never overwrites it. | Nothing. The message says where to copy PaperMemory's skill yourself, if you want it. |
-| `Left <path> alone: it is a symlink.` | That skill folder is a link to another folder. PaperMemory does not write through links. | Same as above. |
+| `Left <path> alone: a file we did not create is already there.` | A skill file that PaperMemory did not create is already there: its header does not say `managed-by: papermemory-mcp`, and the install record does not list it. PaperMemory never overwrites it. | Nothing. The message says where to copy PaperMemory's skill yourself, if you want it. |
+| `Left <path> alone: it is a symlink.` | That skill folder, or its `SKILL.md`, is a link to somewhere else. PaperMemory does not write through such links. A link between `~/.agents/skills` and `~/.claude/skills` is fine: each skill is then written once. | Same as above. |
 | `Invalid --extension-id: <id>` | An extension id is 32 letters, from a to p. | Copy the id again from `chrome://extensions`. |
 | ``Missing <file>; run `npx -y papermemory-mcp install` `` | The copy of the tools you ran is incomplete. | Run `npx -y papermemory-mcp install`. |
 | `no such file or directory: /Users/you/.papermemory/bin/papermemory-mcp` | The agent tools are not installed. | Go to [Step 1](#step-1-install-the-agent-tools). |

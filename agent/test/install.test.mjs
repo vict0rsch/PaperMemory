@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,9 +25,8 @@ function tempDir(prefix) {
     return d;
 }
 
-// Every run uses a temp HOME and a PATH that holds only fakes plus /usr/bin:/bin.
-function runCli(home, args, { fakes = [], input = "", failing = [] } = {}) {
-    assert.ok(home.startsWith(tmpRoot));
+// Fake agent CLIs that log their argv; `calls()` reads the log.
+function fakeAgents(fakes, failing = []) {
     const fakeBin = tempDir("pmi-fakebin-");
     const log = path.join(tempDir("pmi-log-"), "calls.log");
     for (const name of fakes) {
@@ -38,13 +37,42 @@ function runCli(home, args, { fakes = [], input = "", failing = [] } = {}) {
             { mode: 0o755 },
         );
     }
+    return { fakeBin, calls: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "") };
+}
+
+// Every run uses a temp HOME and a PATH that holds only fakes plus /usr/bin:/bin.
+function runCli(home, args, { fakes = [], input = "", failing = [] } = {}) {
+    assert.ok(home.startsWith(tmpRoot));
+    const { fakeBin, calls } = fakeAgents(fakes, failing);
     const res = spawnSync(process.execPath, [CLI, ...args], {
         env: { HOME: home, PATH: `${fakeBin}:/usr/bin:/bin` },
         input,
         encoding: "utf8",
     });
-    const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
-    return { ...res, calls };
+    return { ...res, calls: calls() };
+}
+
+// The same in a 100x50 pseudo-terminal: macOS `script`, fed through `cat` (it needs a pipe, not Node's socket).
+// Types `keys` once the list of agents is shown; `script` exits with the CLI's status.
+function runTty(home, args, keys, { fakes = [] } = {}) {
+    assert.ok(home.startsWith(tmpRoot));
+    const { fakeBin, calls } = fakeAgents(fakes);
+    const env = [`HOME=${home}`, `PATH=${fakeBin}:/usr/bin:/bin`, "TERM=xterm-256color"];
+    const cli = ["/bin/sh", "-c", 'stty cols 100 rows 50 && exec "$@"', "sh", "/usr/bin/env", "-i", ...env, process.execPath, CLI, ...args];
+    const child = spawn("/bin/sh", ["-c", 'cat | /usr/bin/script -q /dev/null "$@"', "sh", ...cli], { detached: true });
+    const timer = setTimeout(() => process.kill(-child.pid, "SIGKILL"), 20_000); // this test's processes only
+    let out = "";
+    child.stdout.on("data", (chunk) => {
+        const shown = out.includes("Enter confirms");
+        out += chunk;
+        if (!shown && out.includes("Enter confirms")) child.stdin.end(keys);
+    });
+    return new Promise((resolve) => {
+        child.on("close", (status) => {
+            clearTimeout(timer);
+            resolve({ status, out, calls: calls() });
+        });
+    });
 }
 
 function walk(dir, out = []) {
@@ -223,14 +251,73 @@ test("agent registration: argv of claude/codex, OpenCode, Cursor and OMP merges"
     assert.deepEqual(walk(home), before);
 });
 
-test("agents are skipped without --yes when stdin answers no", () => {
+test("without a terminal and without --yes, install asks nothing and registers no agent", () => {
     const home = tempDir("pmi-home-");
-    const res = runCli(home, ["install"], { fakes: ["claude"], input: "n\n" });
+    const res = runCli(home, ["install"], { fakes: ["claude", "codex"], input: "y\ny\n" });
     assert.equal(res.status, 0, res.stderr);
-    assert.match(res.stdout, /Register PaperMemory with Claude Code\? \[y\/N\]/);
     assert.equal(res.calls, "");
-    const yes = runCli(home, ["install"], { fakes: ["claude"], input: "y\n" });
-    assert.match(yes.calls, /claude\nmcp\nadd\n/);
+    assert.doesNotMatch(res.stdout, /\x1b|Register PaperMemory with|\[y\/N\]/);
+    assert.match(
+        res.stdout,
+        /^Did not register PaperMemory with Claude Code and Codex: there is no terminal to ask in\. .* add --yes /m,
+    );
+    assert.deepEqual(read(path.join(home, ".papermemory", "install.json")).agents, {});
+});
+
+test("--yes registers every agent found and prints plain lines, writing only in the temp HOME", () => {
+    const home = tempDir("pmi-home-");
+    fs.mkdirSync(support(home, "Google", "Chrome"), { recursive: true });
+    fs.mkdirSync(support(home, "Mozilla"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".cursor"));
+    const id = "b".repeat(32);
+    const res = runCli(home, ["install", "--yes", "--extension-id", id], { fakes: ["claude", "codex"] });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, "");
+    assert.doesNotMatch(res.stdout, /\x1b/);
+    const lines = res.stdout.split("\n");
+    const { version } = read(path.join(PKG, "package.json"));
+    assert.equal(lines[0], `papermemory-mcp ${version}`);
+    for (const line of [
+        `Installed the PaperMemory host in ${bins(home)}`,
+        "Wrote the host manifest for Chrome and Firefox",
+        "Registered PaperMemory with Claude Code",
+        "Registered PaperMemory with Codex",
+        "Registered PaperMemory with Cursor",
+        "Installed the papermemory and papermemory-setup skills in ~/.agents/skills and ~/.claude/skills",
+        "Next steps",
+        `   (ID ${id}).`,
+        '   "Enable Agent access" in Chrome and Firefox.',
+        '4. Ask the agent to "connect to PaperMemory".',
+        "PaperMemory's agent tools are installed",
+    ]) {
+        assert.ok(lines.includes(line), line);
+    }
+    const state = read(path.join(home, ".papermemory", "install.json"));
+    assert.deepEqual(Object.keys(state.agents).sort(), ["claude", "codex", "cursor"]);
+    for (const p of [...state.files, ...state.dirs]) assert.ok(p.startsWith(home + path.sep), p);
+});
+
+test("in a terminal, all agents found start ticked and only those left ticked are registered", { timeout: 30_000 }, async () => {
+    const home = tempDir("pmi-home-");
+    // down to Codex, untick it, confirm
+    const res = await runTty(home, ["install"], "\x1b[B \r", { fakes: ["claude", "codex"] });
+    assert.equal(res.status, 0, res.out);
+    assert.match(res.out, /Registered PaperMemory with Claude Code/);
+    assert.match(res.out, /Next steps/);
+    assert.match(res.calls, /^claude\nmcp\nadd\n/m);
+    assert.doesNotMatch(res.calls, /^codex$/m);
+    assert.deepEqual(Object.keys(read(path.join(home, ".papermemory", "install.json")).agents), ["claude"]);
+});
+
+test("in a terminal, cancelling the list of agents changes nothing and exits 1", { timeout: 30_000 }, async () => {
+    const home = tempDir("pmi-home-");
+    fs.mkdirSync(support(home, "Google", "Chrome"), { recursive: true });
+    const before = walk(home);
+    const res = await runTty(home, ["install"], "\x03", { fakes: ["claude"] });
+    assert.equal(res.status, 1, res.out);
+    assert.match(res.out, /Install cancelled: nothing was changed/);
+    assert.equal(res.calls, "");
+    assert.deepEqual(walk(home), before);
 });
 
 test("created config files are removed on uninstall", () => {
@@ -299,6 +386,156 @@ test("symlinked skill dirs are not written through", () => {
         assert.ok(fs.lstatSync(link).isSymbolicLink());
         assert.deepEqual(fs.readdirSync(target), []);
     }
+});
+
+test("uninstall does not delete through a recorded skill folder that became a symlink", () => {
+    const home = tempDir("pmi-home-");
+    assert.equal(runCli(home, ["install"]).status, 0);
+    // The user replaces PaperMemory's skill folder with a link to a folder of theirs.
+    const dir = path.join(home, ".claude", "skills", "papermemory");
+    const theirs = tempDir("pmi-target-");
+    fs.writeFileSync(path.join(theirs, "SKILL.md"), "user skill\n");
+    fs.rmSync(dir, { recursive: true });
+    fs.symlinkSync(theirs, dir);
+    const un = runCli(home, ["uninstall"]);
+    assert.equal(un.status, 0, un.stderr);
+    assert.ok(fs.lstatSync(dir).isSymbolicLink());
+    assert.equal(fs.readFileSync(path.join(theirs, "SKILL.md"), "utf8"), "user skill\n");
+    assert.ok(!fs.existsSync(path.join(home, ".agents", "skills", "papermemory", "SKILL.md")));
+});
+
+// ~/.claude/skills -> ~/.skills and ~/.agents/skills -> ../.skills, which holds a skill of the user's.
+function sharedSkillsFolder(home) {
+    const shared = path.join(home, ".skills");
+    fs.mkdirSync(path.join(shared, "mine"), { recursive: true });
+    fs.writeFileSync(path.join(shared, "mine", "SKILL.md"), "user skill\n");
+    for (const d of [".claude", ".agents"]) fs.mkdirSync(path.join(home, d));
+    fs.symlinkSync(shared, path.join(home, ".claude", "skills"));
+    fs.symlinkSync(path.join("..", ".skills"), path.join(home, ".agents", "skills"));
+    return shared;
+}
+
+const SAME_FOLDER =
+    /^Installed the papermemory and papermemory-setup skills in ~\/\.agents\/skills and ~\/\.claude\/skills \(the same folder\)$/m;
+
+test("a skills folder shared through symlinks gets each skill once, recorded by its real path", () => {
+    const home = tempDir("pmi-home-");
+    const shared = sharedSkillsFolder(home);
+    const before = walk(home);
+
+    const dry = runCli(home, ["install", "--dry-run"]);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /Would copy the papermemory and papermemory-setup skills/);
+    assert.deepEqual(walk(home), before);
+
+    // The second install finds its own files through either folder.
+    for (let i = 0; i < 2; i++) {
+        const res = runCli(home, ["install"]);
+        assert.equal(res.status, 0, res.stderr);
+        assert.doesNotMatch(res.stdout, /Left /);
+        assert.match(res.stdout, SAME_FOLDER);
+    }
+    const state = read(path.join(home, ".papermemory", "install.json"));
+    assert.deepEqual(state.files.sort(), SKILLS.map((name) => path.join(shared, name, "SKILL.md")).sort());
+    assert.deepEqual(state.dirs.sort(), SKILLS.map((name) => path.join(shared, name)).sort());
+    for (const name of SKILLS) assert.ok(fs.readFileSync(path.join(shared, name, "SKILL.md")).equals(skillSource(name)));
+
+    const un = runCli(home, ["uninstall", "--purge"]);
+    assert.equal(un.status, 0, un.stderr);
+    assert.equal(un.stderr, "");
+    assert.equal(un.stdout.match(/^Removed the papermemory and papermemory-setup skills$/gm).length, 1);
+    // The links, the shared folder and the user's skill stay.
+    assert.deepEqual(walk(home), before);
+    assert.equal(fs.readFileSync(path.join(shared, "mine", "SKILL.md"), "utf8"), "user skill\n");
+});
+
+// What the earlier installer left: its copies, without the marker, recorded as ~/.agents/skills/<name>/SKILL.md.
+function olderInstall(home, shared) {
+    for (const name of SKILLS) {
+        fs.mkdirSync(path.join(shared, name));
+        fs.writeFileSync(path.join(shared, name, "SKILL.md"), "older copy, without the marker\n");
+    }
+    const files = SKILLS.map((name) => path.join(home, ".agents", "skills", name, "SKILL.md"));
+    const state = { version: "0.0.9", node: process.execPath, extensionIds: [], userDataDirs: [], files, dirs: [], manifests: [], agents: {} };
+    fs.mkdirSync(path.join(home, ".papermemory"));
+    fs.writeFileSync(path.join(home, ".papermemory", "install.json"), JSON.stringify(state));
+    return files;
+}
+
+test("entries of an older install.json that resolve to a skill file count as ours", () => {
+    const home = tempDir("pmi-home-");
+    const shared = sharedSkillsFolder(home);
+    const old = olderInstall(home, shared);
+    const res = runCli(home, ["install"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(res.stdout, /Left /);
+    assert.match(res.stdout, SAME_FOLDER);
+    const files = read(path.join(home, ".papermemory", "install.json")).files;
+    for (const name of SKILLS) {
+        const real = path.join(shared, name, "SKILL.md");
+        assert.ok(fs.readFileSync(real).equals(skillSource(name)));
+        assert.ok(files.includes(real));
+    }
+    for (const f of old) assert.ok(!files.includes(f));
+
+    // Uninstalling straight from such a record removes them too, and nothing of the user's.
+    const other = tempDir("pmi-home-");
+    olderInstall(other, sharedSkillsFolder(other));
+    const un = runCli(other, ["uninstall"]);
+    assert.equal(un.status, 0, un.stderr);
+    for (const name of SKILLS) assert.ok(!fs.existsSync(path.join(other, ".skills", name, "SKILL.md")));
+    assert.equal(fs.readFileSync(path.join(other, ".skills", "mine", "SKILL.md"), "utf8"), "user skill\n");
+});
+
+test("a SKILL.md with PaperMemory's marker is ours without a record; one without it is left alone", () => {
+    const home = tempDir("pmi-home-");
+    const at = (d, name) => path.join(home, d, "skills", name, "SKILL.md");
+    const marked = "---\nname: papermemory\ndescription: older\nmetadata:\n  author: x\n  managed-by: papermemory-mcp\n---\nolder\n";
+    // the marker in the body, not in the frontmatter
+    const unmarked = "---\nname: papermemory-setup\ndescription: mine\n---\nmetadata:\n  managed-by: papermemory-mcp\n";
+    const files = { [at(".agents", "papermemory")]: marked, [at(".claude", "papermemory")]: marked, [at(".agents", "papermemory-setup")]: unmarked };
+    for (const [f, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, text);
+    }
+    const res = runCli(home, ["install"]);
+    assert.equal(res.status, 0, res.stderr);
+    const stateFile = path.join(home, ".papermemory", "install.json");
+    const state = read(stateFile);
+    for (const d of [".agents", ".claude"]) {
+        assert.ok(fs.readFileSync(at(d, "papermemory")).equals(skillSource("papermemory")));
+        assert.ok(state.files.includes(at(d, "papermemory")));
+    }
+    assert.equal(fs.readFileSync(at(".agents", "papermemory-setup"), "utf8"), unmarked);
+    assert.ok(!state.files.includes(at(".agents", "papermemory-setup")));
+    assert.match(res.stdout, /^Left .*\/\.agents\/skills\/papermemory-setup\/SKILL\.md alone: a file we did not create is already there\./m);
+    assert.match(res.stdout, /^Installed the papermemory skill in ~\/\.agents\/skills and ~\/\.claude\/skills$/m);
+    assert.match(res.stdout, /^Installed the papermemory-setup skill in ~\/\.claude\/skills$/m);
+
+    // Uninstall also removes a marked copy that install.json does not list, and keeps the user's file.
+    fs.writeFileSync(stateFile, JSON.stringify({ ...state, files: state.files.filter((f) => f !== at(".agents", "papermemory")) }));
+    const un = runCli(home, ["uninstall"]);
+    assert.equal(un.status, 0, un.stderr);
+    for (const d of [".agents", ".claude"]) assert.ok(!fs.existsSync(at(d, "papermemory")));
+    assert.equal(fs.readFileSync(at(".agents", "papermemory-setup"), "utf8"), unmarked);
+});
+
+test("a skill folder linked to the one written for the other folder is the same folder", () => {
+    const home = tempDir("pmi-home-");
+    const real = path.join(home, ".claude", "skills", "papermemory");
+    const link = path.join(home, ".agents", "skills", "papermemory");
+    fs.mkdirSync(real, { recursive: true });
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(real, link);
+    const res = runCli(home, ["install"]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(res.stdout, /Left /);
+    assert.match(res.stdout, /^Installed the papermemory skill in ~\/\.agents\/skills and ~\/\.claude\/skills \(the same folder\)$/m);
+    assert.match(res.stdout, /^Installed the papermemory-setup skill in ~\/\.agents\/skills and ~\/\.claude\/skills$/m);
+    assert.ok(fs.readFileSync(path.join(real, "SKILL.md")).equals(skillSource("papermemory")));
+    assert.equal(runCli(home, ["uninstall"]).status, 0);
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.ok(!fs.existsSync(path.join(real, "SKILL.md")));
 });
 
 test("uninstall keeps failed registrations in the record, exits 1, and a rerun finishes", () => {

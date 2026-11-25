@@ -69,6 +69,7 @@ Extension release that prompts users to update:
 - **No network from the agent tools.** `serve` and the host talk only to the local socket (the host also to the browser, over native messaging): no registry lookup, no telemetry.
 - **The Native host only forwards.** It rewrites request ids and never inspects, validates or logs `args` or `auth`. Its framing and handshake are frozen separately from the operation protocol.
 - **`serve` prints only JSON-RPC to stdout.**
+- **Installer output and shipped skills.** `install` and `uninstall` use `@clack/prompts` only when stdin and stdout are TTYs (and `install` has no `--yes` or `--dry-run`), through a dynamic `import()` since `serve.mjs` imports `install.mjs`; otherwise they print plain lines, no ANSI. The shipped skills' frontmatter carries `metadata:` `managed-by: papermemory-mcp`: install replaces, and uninstall removes, only a `SKILL.md` that has it or that `install.json` records (by real path).
 - **Safety while developing.** Tests use temporary HOMEs, profiles and user data dirs: keep it that way. Do not run `install` or `uninstall` in the real home, do not touch the real `~/.papermemory`, browser profiles, NativeMessagingHosts folders or agent configs unless the user asks, and kill only processes you started.
 
 ## Docs to update with your change

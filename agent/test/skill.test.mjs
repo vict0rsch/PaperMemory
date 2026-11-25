@@ -6,12 +6,14 @@ const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), "utf8");
 const skill = (name) => read(`../skills/${name}/SKILL.md`);
 
 for (const name of ["papermemory", "papermemory-setup"]) {
-    test(`${name}/SKILL.md has frontmatter with its name and a description`, () => {
+    test(`${name}/SKILL.md has frontmatter with its name, a description and PaperMemory's marker`, () => {
         const match = skill(name).match(/^---\n([\s\S]*?)\n---\n/);
         assert.ok(match, "frontmatter present");
         const lines = match[1].split("\n");
         assert.ok(lines.includes(`name: ${name}`));
         assert.ok(lines.some((l) => l.startsWith("description: ")));
+        // install and uninstall recognise their own SKILL.md by it (agents.mjs)
+        assert.match(match[1], /^metadata:\n {2}managed-by: papermemory-mcp$/m);
     });
 }
 

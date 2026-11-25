@@ -1,6 +1,8 @@
 ---
 name: papermemory
 description: Use PaperMemory to look up, save and organize research papers in the user's library, per project
+metadata:
+  managed-by: papermemory-mcp
 ---
 
 # PaperMemory
