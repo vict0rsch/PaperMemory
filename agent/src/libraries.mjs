@@ -204,6 +204,23 @@ export function isOlderVersion(version, than) {
     return i >= 0 && a[i] < b[i];
 }
 
+/** A client's name as PaperMemory pairs, keeps and shows it: a copy of `cleanClientName` in
+ * src/shared/js/utils/agentOps.js (the two packages cannot share code; test/test-agent-ops.js checks that both give
+ * the same names). Without control, format or other invisible characters, each run of whitespace or blank fillers as
+ * one space, trimmed, in NFC, and at most 64 characters (code points). */
+export function cleanClientName(name) {
+    return [
+        ...name
+            .replace(/[\u115f\u1160\u2800\u3164\uffa0\u{1d159}]/gu, " ")
+            .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "")
+            .replace(/\s+/gu, " ")
+            .trim()
+            .normalize("NFC"),
+    ]
+        .slice(0, 64)
+        .join("");
+}
+
 export async function libraries() {
     process.stdout.write(JSON.stringify(await listLibraries(), null, 2) + "\n");
 }

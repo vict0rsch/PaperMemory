@@ -192,6 +192,25 @@ describe("Options page", function () {
                 "settings-search",
             );
         });
+
+        it("finds Enable Agent access by the name of each agent", async function () {
+            for (const query of [
+                "claude",
+                "codex",
+                "cursor",
+                "opencode",
+                "oh-my-pi",
+                "omp",
+            ]) {
+                await page.$eval("#settings-search", (el) => (el.value = ""));
+                await page.type("#settings-search", query);
+                await sleep(100);
+                const filtered = await page.$eval("#agent-access-toggle", (el) =>
+                    el.closest("[data-s]").classList.contains("is-filtered"),
+                );
+                expect([query, filtered]).toEqual([query, false]);
+            }
+        });
     });
 
     describe("Anchors", function () {

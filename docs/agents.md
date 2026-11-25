@@ -125,13 +125,13 @@ You do this once per Mac, in the Terminal. On this page, `~` means your home fol
 | `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/org.papermemory.agent.json` | Tells Chrome where the Native host is. The same file goes in `Mozilla/` for Firefox, and in the folders of Brave, Edge, Chromium and Chrome for Testing. Only for the browsers whose folder exists. |
 | Claude Code, Codex | A user-wide `papermemory` server, added with `claude mcp add` and `codex mcp add`. |
 | Cursor | A `papermemory` entry in `~/.cursor/mcp.json`. |
-| OpenCode | A `papermemory` entry in `~/.config/opencode/opencode.jsonc` (or in `opencode.json` if that is the file you have). |
+| OpenCode | A `papermemory` entry in `~/.config/opencode/opencode.jsonc` (or in `opencode.json` if that is the file you have). A later install keeps using the same file, as long as it is there. |
 | Oh-My-Pi | A `papermemory` entry in `~/.omp/agent/mcp.json`. |
-| `~/.agents/skills/` and `~/.claude/skills/` | Two skills, instructions that agents read: `papermemory` (how to use PaperMemory) and `papermemory-setup` (how to help you fix the connection). If the two folders are one (one links to the other, or both to a third), each skill is written once. Their header says `managed-by: papermemory-mcp`: that is how a later install or uninstall recognizes them. |
+| `~/.agents/skills/` and `~/.claude/skills/` | Two skills, instructions that agents read: `papermemory` (how to use PaperMemory) and `papermemory-setup` (how to help you fix the connection). If the two folders are one (one links to the other, or both to a third), each skill is written once. Their header says `managed-by: papermemory-mcp`: that is how a later install or uninstall recognizes them, along with unchanged copies of earlier versions, which did not have that line. Any other skill file is left alone, even where an earlier install wrote one. |
 
 Later, the agent tools add `~/.papermemory/clients/` (one key per agent you allow), `~/.papermemory/sock/` (where agents find connected browsers) and `~/.papermemory/logs/` (which program ran, operation names and outcomes; never paper contents or keys).
 
-The installer leaves everything else alone: other entries in your agents' settings, and skill files you wrote yourself.
+The installer leaves everything else alone: other entries in your agents' settings (with their comments and layout), and skill files you wrote yourself. It never changes a settings file it cannot read whole.
 
 ### Check the install
 
@@ -491,7 +491,7 @@ Different versions work together as long as they share a protocol version, the l
 npx -y papermemory-mcp uninstall
 ```
 
-It removes what the installer created: the agent registrations, the browser files, the two skills (also a copy an older install left there, recognized by its `managed-by: papermemory-mcp` line), the settings files it created (when nothing else is in them) and the programs in `~/.papermemory`. It lists what it removed and ends with `Uninstalled PaperMemory agent access`.
+It removes what the installer created: the agent registrations, the browser files, the two skills (recognized by their `managed-by: papermemory-mcp` line, or as an unchanged copy of an earlier version), the settings files it created (when nothing else is in them) and the programs in `~/.papermemory`. It lists what it removed and ends with `Uninstalled PaperMemory agent access`. Where the install wrote a skill file, a file that is no longer PaperMemory's (it lost that line, or the path now leads to another file) stays: uninstall says `Left <path> alone: it is no longer a skill file we installed.`
 
 It keeps the agents' keys (`~/.papermemory/clients`) and the project salt (`~/.papermemory/salt`), and tells you so:
 
@@ -510,7 +510,7 @@ It then removes the whole `~/.papermemory` folder and reminds you: `Agents you p
 It keeps:
 
 - your Memory, including the papers agents added and their tags;
-- files it did not create, such as other entries in your agents' settings, or skill files you wrote;
+- files it did not create, such as other entries in your agents' settings, skill files you wrote, or, when it finds no install record (`install.json`), the files in `~/.papermemory` that PaperMemory does not make;
 - the Agent access switch and the Paired clients list in PaperMemory. Turn Agent access off and revoke the agents yourself.
 
 After `uninstall --purge` the salt is gone, so agents cannot continue your projects after a reinstall: they start new ones. A new project with the same name as an old one gets a tag with a code added, such as `proj-protein-lm-survey-3f9a`. Agents also need to be allowed again.
@@ -522,7 +522,9 @@ Could not unregister Claude Code: `claude` is not on PATH, so its PaperMemory re
 Not removed: Claude Code registration. Fix the problem and run uninstall again.
 ```
 
-Fix the problem, here by running the command in a Terminal where `claude` works, then run uninstall again. It only retries what is left.
+Fix the problem, here by running the command in a Terminal where `claude` works, then run uninstall again. It only retries what is left. A settings file with a syntax error is left as it is (`Could not unregister <agent>: Cannot parse <file>`): fix the file, then run uninstall again.
+
+If `~/.papermemory` is a link to another folder, uninstall removes nothing through it, since that folder may hold your own files: it says `Left ~/.papermemory alone: it is a symlink`, names PaperMemory's files there for you to remove, and ends with an error.
 
 ## Troubleshooting
 
@@ -534,13 +536,15 @@ Fix the problem, here by running the command in a Terminal where `claude` works,
 | `Windows/Linux are not supported yet` | Agent access works on macOS only, for now. | None yet. |
 | Your agent is not in the installer's list, or `Found no agent to register`. | It did not find the agent (see [Step 1](#step-1-install-the-agent-tools)). | Open a Terminal where the agent's command works (for example `claude --version`), or start Cursor once. Then run the install again. |
 | `Did not register PaperMemory with <agents>: there is no terminal to ask in.` | The installer ran without a terminal (for example, an agent ran it), so it could not show the list of agents. The rest of the install worked. | Run the install in the Terminal, or add `--yes` to register every agent it finds. |
-| `Could not register with <agent>: ...` | The agent's own command, or its settings file, failed. The rest of the install worked. | Read the end of the message and fix the problem. If it says `Cannot parse` and a file, that file has a syntax error. Then run the install again. |
-| `Left <path> alone: a file we did not create is already there.` | A skill file that PaperMemory did not create is already there: its header does not say `managed-by: papermemory-mcp`, and the install record does not list it. PaperMemory never overwrites it. | Nothing. The message says where to copy PaperMemory's skill yourself, if you want it. |
+| `Could not register with <agent>: ...` | The agent's own command, or its settings file, failed. The rest of the install worked. | Read the end of the message and fix the problem. If it says `Cannot parse` and a file, that file has a syntax error, and PaperMemory did not change it. Then run the install again. |
+| `Left <path> alone: a file we did not create is already there.` | A skill file that is not PaperMemory's is already there: its header does not say `managed-by: papermemory-mcp`, and it is not an unchanged copy of an earlier version, even if an earlier install wrote it. PaperMemory never overwrites it. | Nothing. The message says where to copy PaperMemory's skill yourself, if you want it. |
 | `Left <path> alone: it is a symlink.` | That skill folder, or its `SKILL.md`, is a link to somewhere else. PaperMemory does not write through such links. A link between `~/.agents/skills` and `~/.claude/skills` is fine: each skill is then written once. | Same as above. |
 | `Invalid --extension-id: <id>` | An extension id is 32 letters, from a to p. | Copy the id again from `chrome://extensions`. |
 | ``Missing <file>; run `npx -y papermemory-mcp install` `` | The copy of the tools you ran is incomplete. | Run `npx -y papermemory-mcp install`. |
 | `no such file or directory: /Users/you/.papermemory/bin/papermemory-mcp` | The agent tools are not installed. | Go to [Step 1](#step-1-install-the-agent-tools). |
 | `Not removed: ... Fix the problem and run uninstall again.` | Uninstall could not remove everything. | See [Uninstall](#uninstall). |
+| `Left <path> alone: it is no longer a skill file we installed.` | The install wrote a skill file there, but the file there now is not PaperMemory's: its header lost the `managed-by: papermemory-mcp` line, or the path now leads to another file. Uninstall does not remove it. | Nothing, or delete it yourself. |
+| `Left ~/.papermemory alone: it is a symlink, ...` | `~/.papermemory` is a link to another folder, which may hold your own files: uninstall removes nothing through it. | Remove the files the message names from that folder yourself. |
 | macOS asks whether "node" may access files in your Documents, Desktop or Downloads folder. | The agent tools run with Node.js, which macOS calls "node". macOS asks the first time a program reads these folders, for example when your project folder is in one of them. | Click **Allow** if you work in that folder with your agent. macOS then allows every program that this Node.js runs. To avoid the question, keep project folders elsewhere, such as `~/research`. You can change your answer in System Settings → Privacy & Security → Files and Folders. |
 
 ### In the options page

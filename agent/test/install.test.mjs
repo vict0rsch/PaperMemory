@@ -88,6 +88,22 @@ function walk(dir, out = []) {
     return out.sort();
 }
 
+// Every path under `dir`, relative to it, with what it holds: a file's bytes, a link's target, or "dir".
+function snapshot(dir, rel = "", out = {}) {
+    for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+        const r = path.join(rel, e.name);
+        if (e.isSymbolicLink()) {
+            out[r] = `-> ${fs.readlinkSync(path.join(dir, r))}`;
+        } else if (e.isDirectory()) {
+            out[r] = "dir";
+            snapshot(dir, r, out);
+        } else {
+            out[r] = fs.readFileSync(path.join(dir, r)).toString("base64");
+        }
+    }
+    return out;
+}
+
 const support = (home, ...rest) => path.join(home, "Library", "Application Support", ...rest);
 const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
 const bins = (home) => path.join(home, ".papermemory", "bin");
@@ -236,7 +252,10 @@ test("agent registration: argv of claude/codex, OpenCode, Cursor and OMP merges"
         assert.deepEqual(c.mcpServers.other, { command: "y" });
     }
 
+    // A second install leaves each config byte-identical.
+    const installed = [oc, cursor, omp].map((f) => fs.readFileSync(f, "utf8"));
     assert.equal(runCli(home, ["install", "--yes"], { fakes: ["claude", "codex"] }).status, 0);
+    assert.deepEqual([oc, cursor, omp].map((f) => fs.readFileSync(f, "utf8")), installed);
 
     const un = runCli(home, ["uninstall", "--purge"], { fakes: ["claude", "codex"] });
     assert.equal(un.status, 0, un.stderr);
@@ -313,16 +332,25 @@ test("in a terminal, all agents found start ticked and only those left ticked ar
     assert.deepEqual(Object.keys(read(path.join(home, ".papermemory", "install.json")).agents), ["claude"]);
 });
 
-test("in a terminal, cancelling the list of agents changes nothing and exits 1", { timeout: 30_000 }, async () => {
-    const home = tempDir("pmi-home-");
-    fs.mkdirSync(support(home, "Google", "Chrome"), { recursive: true });
-    const before = walk(home);
-    const res = await runTty(home, ["install"], "\x03", { fakes: ["claude"] });
-    assert.equal(res.status, 1, res.out);
-    assert.match(res.out, /Install cancelled: nothing was changed/);
-    assert.equal(res.calls, "");
-    assert.deepEqual(walk(home), before);
-});
+for (const [keys, name] of [
+    ["\x03", "Ctrl-C"],
+    ["\x1b", "Esc"],
+]) {
+    test(`in a terminal, cancelling the list of agents (${name}) changes nothing and exits 1`, { timeout: 30_000 }, async () => {
+        const home = tempDir("pmi-home-");
+        fs.mkdirSync(support(home, "Google", "Chrome"), { recursive: true });
+        fs.mkdirSync(path.join(home, ".cursor"));
+        fs.writeFileSync(path.join(home, ".cursor", "mcp.json"), '{\n  "mcpServers": {}\n}\n');
+        // An earlier install: its record, copy, manifest, Cursor entry and skills must stay as they are.
+        assert.equal(runCli(home, ["install", "--yes"], { fakes: ["claude"] }).status, 0);
+        const before = snapshot(home);
+        const res = await runTty(home, ["install"], keys, { fakes: ["claude"] });
+        assert.equal(res.status, 1, res.out);
+        assert.match(res.out, /Install cancelled: nothing was changed/);
+        assert.equal(res.calls, "");
+        assert.deepEqual(snapshot(home), before);
+    });
+}
 
 test("created config files are removed on uninstall", () => {
     const home = tempDir("pmi-home-");
