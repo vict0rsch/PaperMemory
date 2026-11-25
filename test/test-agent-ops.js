@@ -19,6 +19,8 @@ import {
     checkRate,
     cleanClientName,
 } from "@pmu/agentOps.js";
+// the agent tools' copy, which names their credential files (Node built-ins only)
+import { cleanClientName as agentCleanClientName } from "../agent/src/libraries.mjs";
 
 const projectHash = "ab".repeat(32);
 const otherProjectHash = "cd".repeat(32);
@@ -525,6 +527,30 @@ describe("agentOps.js", () => {
             const cut = cleanClientName("🥧".repeat(70));
             expect([...cut]).toHaveLength(64);
             expect(cut).toBe("🥧".repeat(64));
+        });
+
+        it("gives the same names as the agent tools' copy", () => {
+            for (const name of [
+                "Claude Code",
+                " Claude  Code ",
+                "Claude\u00a0Code\u3000",
+                "Claude\u3164Code\u2800",
+                "x\uffa0\u115f\u1160\u{1d159}y",
+                "Claude Code\u200b\u2060\ufe0f",
+                "\u202eClaude\u00ad Code\u202c",
+                "\ufeffcodex\u{e0041}",
+                "Claude Code\u0007\r\n\t",
+                "Cafe\u0301",
+                "Z\u0351\u0351algo",
+                "クロード",
+                "oh-my-pi 🥧",
+                "🥧".repeat(70),
+                "a".repeat(63) + "e\u0301",
+                " \u200b ",
+                "",
+            ]) {
+                expect(agentCleanClientName(name)).toBe(cleanClientName(name));
+            }
         });
     });
 

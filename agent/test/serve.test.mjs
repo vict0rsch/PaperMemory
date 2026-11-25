@@ -49,8 +49,8 @@ function projectDirs(...names) {
 }
 
 // Minimal MCP client on the server's stdio. `roots`: undefined (no capability), an array, or "silent".
-// `oneChunk`: write initialize, initialized and tools/list in a single write instead of waiting.
-async function startServe({ home, cwd, roots, oneChunk = false, nodeArgs = [] }) {
+// `oneChunk`: write initialize, initialized and tools/list in a single write instead of waiting. `client`: its name.
+async function startServe({ home, cwd, roots, oneChunk = false, nodeArgs = [], client = CLIENT }) {
     const child = spawn(process.execPath, [...nodeArgs, CLI, "serve"], { cwd, env: { ...process.env, HOME: home } });
     children.push(child);
     const pending = new Map();
@@ -98,7 +98,7 @@ async function startServe({ home, cwd, roots, oneChunk = false, nodeArgs = [] })
         params: {
             protocolVersion: "2025-06-18",
             capabilities: roots === undefined ? {} : { roots: {} },
-            clientInfo: { name: CLIENT, version: "0" },
+            clientInfo: { name: client, version: "0" },
         },
     };
     const initialized = { method: "notifications/initialized" };
@@ -397,6 +397,41 @@ test("pairs on first use, saves the credential, sends auth; unauthorized deletes
     assert.equal(seen.filter((r) => r.op === "pair").length, 2);
     assert.deepEqual(Object.keys(seen.at(-1).auth).sort(), ["clientId", "secret", "sessionId"]);
     assert.equal(seen.at(-1).auth.sessionId, search.auth.sessionId);
+    await s.close();
+});
+
+test("the credential file is named by the cleaned client name; one named by the raw name is renamed and used", async () => {
+    const raw = " Serve\u200b  Test\u0007 "; // PaperMemory pairs it as "Serve Test"
+    const named = (home, name) =>
+        path.join(
+            home, ".papermemory", "clients", safeName(LIB_ID),
+            `${crypto.createHash("sha256").update(name).digest("hex").slice(0, 16)}.json`,
+        );
+    const [demo] = projectDirs("demo-project");
+
+    // Older agent tools saved it by the raw name: it moves to the clean name and is used, with no new pairing.
+    const home = installedHome();
+    const seen = await readyLibrary(home);
+    const old = named(home, raw);
+    const credential = { clientName: raw, clientId: "client-old", secret: "test-secret-old" };
+    fs.mkdirSync(path.dirname(old), { recursive: true });
+    fs.writeFileSync(old, JSON.stringify(credential) + "\n");
+    let s = await startServe({ home, cwd: demo, client: raw });
+    json(await s.call("search_papers", { query: "x" }));
+    assert.equal(seen.filter((r) => r.op === "pair").length, 0);
+    assert.equal(seen.at(-1).auth.clientId, "client-old");
+    assert.ok(!fs.existsSync(old));
+    assert.deepEqual(JSON.parse(fs.readFileSync(named(home, "Serve Test"), "utf8")), credential);
+    await s.close();
+
+    // A new pairing sends the name as the client gave it, and saves the credential by the clean name.
+    const fresh = installedHome();
+    const freshSeen = await readyLibrary(fresh);
+    s = await startServe({ home: fresh, cwd: demo, client: raw });
+    json(await s.call("search_papers", { query: "x" }));
+    assert.deepEqual(freshSeen.find((r) => r.op === "pair").args, { clientName: raw });
+    assert.ok(fs.existsSync(named(fresh, "Serve Test")));
+    assert.ok(!fs.existsSync(named(fresh, raw)));
     await s.close();
 });
 

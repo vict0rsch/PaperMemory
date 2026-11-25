@@ -13,7 +13,16 @@ import { z } from "zod";
 import { HOST_VERSION, safeName } from "../host/host.mjs";
 import { writeFileAtomic } from "./fsutil.mjs";
 import { selfheal } from "./install.mjs";
-import { isOlderVersion, listLibraries, negotiate, OpError, opError, request, resolveLibrary } from "./libraries.mjs";
+import {
+    cleanClientName,
+    isOlderVersion,
+    listLibraries,
+    negotiate,
+    OpError,
+    opError,
+    request,
+    resolveLibrary,
+} from "./libraries.mjs";
 
 const ROOTS_TIMEOUT_MS = 2_000;
 // how long a tool call waits for the user's pairing decision before it answers `pairing-required`
@@ -90,9 +99,23 @@ function folderName(folder) {
     return Array.from(path.basename(folder).replace(CONTROL_CHARS, "")).slice(0, 64).join("");
 }
 
+/** The client's credential file, named by its name as PaperMemory pairs it (cleanClientName). Older agent tools named
+ * it by the raw clientInfo.name: such a file, when there is none by the clean name, is renamed and used. */
 function credentialFile(libraryId, clientName) {
-    const clientKey = crypto.createHash("sha256").update(clientName).digest("hex").slice(0, 16);
-    return path.join(os.homedir(), ".papermemory", "clients", safeName(libraryId), `${clientKey}.json`);
+    const named = (name) => {
+        const clientKey = crypto.createHash("sha256").update(name).digest("hex").slice(0, 16);
+        return path.join(os.homedir(), ".papermemory", "clients", safeName(libraryId), `${clientKey}.json`);
+    };
+    const file = named(cleanClientName(clientName));
+    const raw = named(clientName);
+    if (raw !== file && !fs.existsSync(file) && fs.existsSync(raw)) {
+        try {
+            fs.renameSync(raw, file);
+        } catch {
+            // another session of this client renamed it first
+        }
+    }
+    return file;
 }
 
 function readCredential(file) {

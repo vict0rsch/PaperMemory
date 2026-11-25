@@ -217,8 +217,9 @@ MCP server process, never returned to the model.
 `agentClients = {[clientId]: {clientName, secretHash, pairedAt, lastSeenAt}}`,
 `agentProjects`, `agentReopenOptions` (boolean). MCP side:
 `~/.papermemory/clients/<safeName(libraryId)>/<clientKey>.json`, `clientKey` = first 16 hex of
-SHA-256(`clientName`), content `{clientName, clientId, secret}`; dirs 0700; files written to a
-0600 temp file, then renamed.
+SHA-256(`cleanClientName(clientName)`), the name as the extension pairs it (a file named by the
+raw name, from older agent tools, is renamed), content `{clientName, clientId, secret}`; dirs
+0700; files written to a 0600 temp file, then renamed.
 
 **Queue and deadlines.** One serialized mutation queue (`add_paper`, `attach_paper`,
 `add_tags`, `append_note`, `flag_for_deletion`, `delete_paper`). A job must start ≤ 30 s
