@@ -7,6 +7,8 @@ description: Develop, change or release PaperMemory's Agent access. Use before e
 
 Agent access lets local AI agents read and write a PaperMemory **Library**. Terms: `CONTEXT.md` § Agent access. Decisions and their reasons: [ADR 0002](../../../docs/adr/0002-native-messaging-hub-for-agent-access.md). Message shapes: [`research/implementation-plan.md` § Fixed contracts](../../../research/implementation-plan.md). Components and data flow: `system-architecture.md` § Agent access. Read the relevant one before you change anything, and link to it instead of restating it.
 
+To add support for a new agent (Claude Code, Codex and the others `install` registers), follow the [add-agent-harness](../add-agent-harness/SKILL.md) skill.
+
 ## Where things live
 
 | Part                                              | Files                                                                                                                                                                                                                                                                                                                                 |

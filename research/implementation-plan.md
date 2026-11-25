@@ -321,8 +321,8 @@ find node with `PATH=/usr/bin:/bin`; a second install keeps `salt` byte-identica
 no `bin.*`; `uninstall` keeps `salt` and `clients/` (same bytes), a reinstall reuses the salt,
 `uninstall --purge` restores the temp `HOME`; an unknown flag exits 1.
 
-**Step 6 — Agent registration and skill copy.** `agent/src/agents.mjs`. For each detected
-agent ask `Register PaperMemory with <Agent>? [y/N]` (`--yes` skips) and register server
+**Step 6 — Agent registration and skill copy.** `agent/src/agents.mjs`. Offer the detected
+agents in one checklist, all ticked (`--yes`: all; no terminal: none), and register server
 `papermemory` = `<abs>/papermemory-mcp serve` (`<abs>` = resolved `~/.papermemory/bin`) with
 no `cwd`, so clients launch it in the project folder:
 - Claude Code (`claude` on PATH): `claude mcp remove --scope user papermemory` (ignore
