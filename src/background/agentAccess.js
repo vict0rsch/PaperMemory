@@ -59,6 +59,8 @@ const MAX_PAIRING_WAITERS = 16;
 const PAIRING_NOTIFICATION = "pm-agent-pairing";
 const NOTIFICATION_INTERVAL_MS = 30000;
 const DENY_COOLDOWN_MS = 60000;
+// the revoke records kept (agentRevokes): the user's last revokes
+const MAX_REVOKE_RECORDS = 50;
 const MAX_QUEUED_JOBS = 50;
 const JOB_START_DEADLINE_MS = 30000;
 const JOB_RUN_DEADLINE_MS = 90000;
@@ -75,10 +77,16 @@ const PROJECT_OPS = [
 const PROJECT_CREATING_OPS = ["add_paper", "attach_paper"];
 
 const failure = (code, message) => ({ error: { code, message } });
-const UNAUTHORIZED = failure(
-    "unauthorized",
-    "This client is not paired with PaperMemory, or was revoked",
-);
+// a client that is not paired: why, as a fixed code its MCP server puts in words,
+// `revoked` (with when) or `unknown`
+const unauthorized = (why, revokedAt) => ({
+    error: {
+        code: "unauthorized",
+        message: "This client is not paired with PaperMemory, or was revoked",
+        why,
+        ...(revokedAt && { revokedAt }),
+    },
+});
 // not `unauthorized`: the client stays paired (its MCP server keeps its credential)
 const AGENT_ACCESS_OFF = failure(
     "disabled",
@@ -114,7 +122,7 @@ const pairings = new Map();
 let notifiedPairing = null; // the pairing request the OS notification names
 let notifiedAt = -Infinity; // when the last OS notification was shown
 let deniedAt = -Infinity; // when the user last denied a pairing request
-const revokedClients = new Set(); // client ids revoked since the worker started
+const revokedClients = new Map(); // client id => when revoked, since the worker started
 let disables = 0; // times Agent access was turned off since the worker started
 const rateWindows = new Map(); // client id => times of its recent changes
 const queue = []; // changes waiting to run
@@ -188,11 +196,11 @@ const hasNotifications = () =>
 // -----  Paired clients  -----
 // ----------------------------
 
-// read, change and write agentClients, one change at a time
+// read, change and write agentClients, one change at a time (a revoke's record too)
 const updateClients = (change) => {
     const write = clientsWrite.then(async () => {
         const clients = (await getStorage("agentClients")) ?? {};
-        change(clients);
+        await change(clients);
         await setStorage("agentClients", clients);
     });
     clientsWrite = write.catch(() => {});
@@ -211,6 +219,19 @@ const authorize = async (auth) => {
     return client.secretHash === (await sha256Hex(auth.secret)) ? client : null;
 };
 
+// the refusal of a client authorize refused: `revoked`, with when, if the user revoked
+// it (its revoke record), else `unknown` (its record is gone, or PaperMemory's data was
+// restored from an older copy, or its secret is wrong)
+const unauthorizedFor = async (auth) => {
+    const clientId = auth?.clientId;
+    if (revokedClients.has(clientId)) {
+        return unauthorized("revoked", revokedClients.get(clientId));
+    }
+    const records = (await getStorage("agentRevokes")) ?? [];
+    const record = records.find((r) => r.clientId === clientId);
+    return record ? unauthorized("revoked", record.revokedAt) : unauthorized("unknown");
+};
+
 // pair a client the user allowed: only the hash of its secret is stored
 const addClient = async (clientName) => {
     const clientId = crypto.randomUUID();
@@ -225,11 +246,23 @@ const addClient = async (clientName) => {
     return { clientId, secret };
 };
 
-// the user revoked a client (options page): its queued changes are refused
-const revokeClient = async (clientId) => {
-    revokedClients.add(clientId);
-    failQueued((job) => job.auth.clientId === clientId, UNAUTHORIZED);
-    await updateClients((clients) => {
+// revoke a client: its queued changes are refused, as revoked. A revoke the user made
+// (options page), not PaperMemory's own, leaves a revoke record (agentRevokes, the last
+// 50: its cleaned name and when), so that its next requests say when it was revoked
+const revokeClient = async (clientId, byUser) => {
+    const revokedAt = new Date().toISOString();
+    revokedClients.set(clientId, revokedAt);
+    failQueued(
+        (job) => job.auth.clientId === clientId,
+        unauthorized("revoked", revokedAt),
+    );
+    await updateClients(async (clients) => {
+        if (byUser && clients.hasOwnProperty(clientId)) {
+            const clientName = cleanClientName(clients[clientId].clientName);
+            const records = (await getStorage("agentRevokes")) ?? [];
+            records.push({ clientId, clientName, revokedAt });
+            await setStorage("agentRevokes", records.slice(-MAX_REVOKE_RECORDS));
+        }
         delete clients[clientId];
     });
 };
@@ -449,7 +482,9 @@ const changeMemory = async (change) => {
 // off since the job started (that does not stop a running job); null if it may be made
 const refusal = (job) => {
     if (job.expired) return EXPIRED;
-    if (revokedClients.has(job.auth.clientId)) return UNAUTHORIZED;
+    if (revokedClients.has(job.auth.clientId)) {
+        return unauthorized("revoked", revokedClients.get(job.auth.clientId));
+    }
     if (job.disables !== disables) return AGENT_ACCESS_OFF;
     return null;
 };
@@ -590,7 +625,7 @@ const runMutation = async (job) => {
     job.disables = disables;
     if (!(await isEnabled())) return AGENT_ACCESS_OFF;
     job.client = await authorize(job.auth);
-    if (!job.client) return UNAUTHORIZED;
+    if (!job.client) return unauthorizedFor(job.auth);
     await updateClients((clients) => {
         if (clients.hasOwnProperty(job.auth.clientId)) {
             clients[job.auth.clientId].lastSeenAt = new Date().toISOString();
@@ -906,7 +941,7 @@ const answer = async (request, protocol) => {
             "Unknown operation: update the PaperMemory extension",
         );
     }
-    if (!(await authorize(request.auth))) return UNAUTHORIZED;
+    if (!(await authorize(request.auth))) return unauthorizedFor(request.auth);
     const papers = (await getStorage("papers")) ?? {};
     const invalid = validateArgs(op, args, papers);
     if (invalid) return { error: invalid };
@@ -1088,7 +1123,7 @@ const onExtensionMessage = (message, sender, sendResponse) => {
         isOptionsPage(sender) &&
         typeof message.clientId === "string"
     ) {
-        revokeClient(message.clientId).then(
+        revokeClient(message.clientId, true).then(
             () => sendResponse(true),
             () => sendResponse(false),
         );

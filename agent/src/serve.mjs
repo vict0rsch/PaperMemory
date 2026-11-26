@@ -211,7 +211,33 @@ export async function serve() {
     // answer anyway can add them to their answer.
     const aboutPairing = (err) => Object.assign(err, { pairing: true });
 
-    async function credentialFor(lib, protocol, file) {
+    // The agent asks the user to allow this client (an error, as the call did nothing). `why`: why PaperMemory
+    // asks again, if it does (noLongerRecognised).
+    const pairingRequired = (lib, why = "") =>
+        aboutPairing(
+            opError(
+                "pairing-required",
+                `${why}Stop and ask the user before doing anything else with PaperMemory. Tell them: "${clientName()} is asking to use your PaperMemory library. To allow it, ${wayToAllow(lib)}." When they say they have allowed it, call connect (or this tool) again.`,
+            ),
+        );
+
+    // Why PaperMemory no longer recognises this client, worded from the code and date of its `unauthorized`
+    // answer, never from its text: `revoked` (on the local day it was revoked) or `unknown`. An extension older
+    // than these codes gives none.
+    function noLongerRecognised(err, lib) {
+        const at = new Date(typeof err.revokedAt === "string" ? err.revokedAt : NaN);
+        const day = [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0"));
+        const on = Number.isNaN(at.getTime()) ? "" : ` on ${day.join("-")}`;
+        const why =
+            err.why === "revoked"
+                ? `the user revoked its access in Agent access${on}`
+                : err.why === "unknown"
+                  ? `${browserOf(lib)}'s PaperMemory has no record of it, for example after its data was restored from an older copy`
+                  : null;
+        return `PaperMemory no longer recognises ${clientName()}${why ? ` (${why})` : ""}. `;
+    }
+
+    async function credentialFor(lib, protocol, file, why) {
         const cred = readCredential(file);
         if (cred) return cred;
         let pending = pairing.get(lib.libraryId);
@@ -238,18 +264,15 @@ export async function serve() {
             clearTimeout(timer);
         }
         if (created) return created;
-        // the user has not decided yet: the agent tells them (an error, as the call did nothing)
-        throw aboutPairing(
-            opError(
-                "pairing-required",
-                `Stop and ask the user before doing anything else with PaperMemory. Tell them: "${clientName()} is asking to use your PaperMemory library. To allow it, ${wayToAllow(lib)}." When they say they have allowed it, call connect (or this tool) again.`,
-            ),
-        );
+        throw pairingRequired(lib, why);
     }
 
     const ensurePaired = async (lib) => credentialFor(lib, negotiate(lib), credentialFile(lib.libraryId, clientName()));
 
-    // Authenticated op: load the credential file, else pair and save it.
+    // Authenticated op: load the credential file, else pair and save it. A credential PaperMemory no longer
+    // recognises (`unauthorized`) is deleted and the client pairs again at once, as a first call does, so that the
+    // request already waits when the agent tells the user: the call answers `pairing-required`, saying why, or
+    // PaperMemory's refusal of the new request. It never runs the op again by itself.
     async function callLibrary(lib, op, args, p) {
         const protocol = negotiate(lib);
         const file = credentialFile(lib.libraryId, clientName());
@@ -259,11 +282,12 @@ export async function serve() {
             return await request(lib.libraryId, op, args, auth, { protocol });
         } catch (err) {
             if (err.code !== "unauthorized") throw err;
-            fs.rmSync(file, { force: true });
-            throw opError(
-                "unauthorized",
-                `PaperMemory no longer accepts ${clientName()}: the user must pair it again. The next PaperMemory call asks them again, and they ${wayToAllow(lib)}.`,
-            );
+            // unless another call of this session already paired again and saved its new credential
+            if (readCredential(file)?.clientId === cred.clientId) fs.rmSync(file, { force: true });
+            const why = noLongerRecognised(err, lib);
+            await credentialFor(lib, protocol, file, why);
+            // allowed within the wait (a test build allows at once): this call still did nothing
+            throw pairingRequired(lib, why);
         }
     }
 
@@ -335,8 +359,10 @@ export async function serve() {
                 out.project = info.label;
                 out.tag = info.tag;
             }
-        } catch {
-            // zero or several live Libraries, no credential, or any failure: no tag
+        } catch (err) {
+            // zero or several live Libraries, no credential, or any failure: no tag. PaperMemory no longer
+            // recognising this client is told, like a first pairing.
+            if (err.pairing) errors.push(err);
         }
         out.hint = TAG_RENAME_HINT;
         return withPairing(out, errors);

@@ -129,7 +129,9 @@ arguments. `projectKey` and `projectFolderName` are absent when the server has n
 provenance?: {clientName, addedAt, reason, projectLabel?, releasedAt?}}` — never ids or hashes
 from Provenance. Errors `{code, message}`, `code` ∈ `unauthorized`, `disabled`, `denied`, `timeout`,
 `bad-args`, `not-found`, `not-own-addition`, `no-project`, `too-large`, `unsupported-url`,
-`rate-limited`, `busy`, `unknown-op`, `protocol-mismatch`, `write-failed`, `internal`. The MCP
+`rate-limited`, `busy`, `unknown-op`, `protocol-mismatch`, `write-failed`, `internal`.
+`unauthorized` adds `why`: `revoked` with `revokedAt` (ISO time, from the client's revoke
+record in `agentRevokes`) or `unknown`; an additive field (older extensions omit it). The MCP
 server adds its own: `pairing-required`, `not-connected` (no Library, or its connection closed),
 `not-installed` (no salt), `bad-args` (no or an ambiguous `library`) and `internal` (an
 unexpected error, whose text goes to stderr only). Every message is PaperMemory's own text.
@@ -141,7 +143,10 @@ browser, then its banner, or the notification, or the settings → Agent access,
 next to the agent's name; then call `connect`). The `pair`
 request stays open, with no time limit (timeout 2^31-1 ms), until the user decides or the
 process exits with its stdin, so a later **Allow** still saves the credential; later calls wait
-for it instead of sending another. Tool
+for it instead of sending another. On `unauthorized`, the MCP server deletes the refused
+credential and sends `pair` at once, the same way; the call answers `pairing-required` whose
+message starts with `PaperMemory no longer recognises <client> (<why>).` (worded from `why` and
+`revokedAt`), or the refusal of that `pair`, and never runs again by itself. Tool
 `connect({library?})` pairs up front, or checks the credential with an authenticated
 `list_tags`, and answers `{paired: true, alreadyPaired, clientName, library}`; agents call it
 right after confirming the Project. PaperMemory opens no tab: pending requests show as a toolbar badge count,

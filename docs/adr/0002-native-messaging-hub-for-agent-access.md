@@ -125,7 +125,8 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   (`add_paper` writes through the pipeline's own queue operations). Agent tags may not use
   the `proj-` prefix, which is reserved for **Project tags**. Revoking a client or turning
   Agent access off cancels its queued jobs (`unauthorized` after a revoke, which makes the MCP
-  server delete its credential; `disabled` after the toggle, which keeps the client paired), and
+  server delete its credential and pair again at once, see below; `disabled` after the toggle,
+  which keeps the client paired), and
   a closed agent connection drops its own (a job already running finishes, but its change is
   refused in its Memory step; a running add may still store its paper). Operations never
   expose settings, the Gist PAT, backups or arbitrary storage keys; writes are limited to adding
@@ -133,6 +134,28 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   line `Added by <client>: <reason>`; a paper already in the Memory is only attached),
   attaching papers to a Project, adding tags,
   appending notes, applying a **Deletion flag**, and deleting **Own additions**.
+- **A refused credential pairs again at once, and the agent is told why.** When PaperMemory
+  answers `unauthorized`, the MCP server deletes that credential (only if its file still holds
+  it: another call may have paired again meanwhile) and sends a new pairing request at once,
+  through the same pending request as any call (one per Library and process), so that the
+  request already waits when the agent tells the user. The call answers `pairing-required`,
+  whose message starts with `PaperMemory no longer recognises <client> (<why>).`, or
+  PaperMemory's refusal of the new request (`rate-limited`, `busy`, `denied`, `disabled`). It
+  never runs the refused call again by itself, even when the user allows within the wait (a
+  test build allows at once): the agent always learns that it was refused, and a change the
+  user's revoke stopped is not made unasked. The first version deleted the credential and
+  said that the next call would ask the user: the user then looked for a request that did not
+  exist yet. Why is a fixed code in the `unauthorized` answer, which the MCP server puts in
+  words, never PaperMemory's text: `revoked`, with when (`revokedAt`), or `unknown`. For it,
+  PaperMemory keeps a **Revoke record** of each of the user's revokes (`agentRevokes`: client
+  id, cleaned name, time; the last 50; none for the client PaperMemory itself revokes when
+  nobody received its credential, see above), an Agent access key like the others, so the
+  offscreen document never reads it. `unknown` means no record: PaperMemory's data was
+  restored from an older copy, the client was revoked before records existed or more than 50
+  revokes ago, or its secret is wrong. A reinstalled extension or another browser profile is
+  another Library, with its own `libraryId`: the MCP server has no credential for it and pairs
+  as on a first call, without `unauthorized`. The fields are additive: an older MCP server
+  ignores them, and with an older extension the message gives no why.
 - **Decision binding.** The background accepts a pairing decision only when its sender has
   PaperMemory's id, has a tab, and has a URL that is PaperMemory's `options.html` once any
   query or fragment is removed; the request must still be pending, and the first decision
