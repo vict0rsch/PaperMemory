@@ -144,7 +144,9 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   appending notes, applying a **Deletion flag**, and deleting **Own additions**.
 - **A refused credential pairs again at once, and the agent is told why.** When PaperMemory
   answers `unauthorized`, the MCP server deletes that credential (only if its file still holds
-  it: another call may have paired again meanwhile) and sends a new pairing request at once,
+  it: another call, of this Agent session or another, may have paired again meanwhile; the
+  check and the delete hold a lock file next to the credential, which saving one takes too)
+  and sends a new pairing request at once,
   through the same pending request as any call (one per Library and process), so that the
   request already waits when the agent tells the user. The call answers `pairing-required`,
   whose message starts with `PaperMemory no longer recognises <client> (<why>).`, or

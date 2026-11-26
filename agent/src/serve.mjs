@@ -29,6 +29,9 @@ const ROOTS_TIMEOUT_MS = 2_000;
 const PAIRING_WAIT_MS = 2_000;
 // the pending `pair` request lives as long as this process: the longest delay a timer accepts (~24.8 days)
 const PAIR_REQUEST_TIMEOUT_MS = 2 ** 31 - 1;
+// a credential file's lock is held for a few file operations: one older than this was left by a process that ended
+// while holding it
+const CREDENTIAL_LOCK_STALE_MS = 10_000;
 const CONTROL_CHARS = /\p{Cc}/gu;
 
 const TAG_RENAME_HINT =
@@ -134,11 +137,34 @@ function readCredential(file) {
     }
 }
 
-function saveCredential(file, credential) {
+/** Run `change`, synchronous operations on the credential `file`, holding its lock: a file next to it, which this
+ * client's MCP server processes (one per Agent session) create in turn, so that they save a new credential and delete
+ * a refused one one at a time, each seeing what the others wrote. A stale lock is taken over. */
+async function withCredentialLock(file, change) {
+    const lock = `${file}.lock`;
+    for (;;) {
+        try {
+            fs.writeFileSync(lock, "", { flag: "wx", mode: 0o600 }); // only if absent: this process then holds it
+            break;
+        } catch (err) {
+            if (err.code !== "EEXIST") throw err;
+        }
+        const held = fs.statSync(lock, { throwIfNoEntry: false });
+        if (held && Date.now() - held.mtimeMs > CREDENTIAL_LOCK_STALE_MS) fs.rmSync(lock, { force: true });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    try {
+        change();
+    } finally {
+        fs.rmSync(lock, { force: true });
+    }
+}
+
+async function saveCredential(file, credential) {
     const dir = path.dirname(file);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     for (const d of [path.dirname(dir), dir]) fs.chmodSync(d, 0o700);
-    writeFileAtomic(file, JSON.stringify(credential) + "\n", 0o600);
+    await withCredentialLock(file, () => writeFileAtomic(file, JSON.stringify(credential) + "\n", 0o600));
 }
 
 export async function serve() {
@@ -260,7 +286,7 @@ export async function serve() {
                     { protocol, timeoutMs: PAIR_REQUEST_TIMEOUT_MS },
                 );
                 const created = { clientName: clientName(), clientId: r.clientId, secret: r.secret };
-                saveCredential(file, created);
+                await saveCredential(file, created);
                 return created;
             })().finally(() => pairing.delete(lib.libraryId));
             pairing.set(lib.libraryId, pending);
@@ -294,8 +320,11 @@ export async function serve() {
             return await request(lib.libraryId, op, args, auth, { protocol });
         } catch (err) {
             if (err.code !== "unauthorized") throw err;
-            // unless another call of this session already paired again and saved its new credential
-            if (readCredential(file)?.clientId === cred.clientId) fs.rmSync(file, { force: true });
+            // unless another call, of this session or another one, already paired again and saved its new credential:
+            // checked holding the lock that saving takes, so that a save cannot come between the check and the delete
+            await withCredentialLock(file, () => {
+                if (readCredential(file)?.clientId === cred.clientId) fs.rmSync(file, { force: true });
+            });
             const why = noLongerRecognised(err, lib);
             await credentialFor(lib, protocol, file, why);
             // allowed within the wait (a test build allows at once): this call still did nothing
@@ -348,6 +377,13 @@ export async function serve() {
     async function getProject(p, lib) {
         const errors = lib ? await pairingErrors([lib]) : [];
         if (!hasProject(p)) {
+            // no Project info to read, but the credential is checked all the same, with connect's authenticated read:
+            // PaperMemory no longer recognising this client is told, like a first pairing
+            if (lib && !errors.length) {
+                await callLibrary(lib, "list_tags", {}, p).catch((err) => {
+                    if (err.pairing) errors.push(err);
+                });
+            }
             const cause = optedOut
                 ? "set_project({none: true}) was called in this session"
                 : p.source === "roots"

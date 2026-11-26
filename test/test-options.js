@@ -2154,6 +2154,56 @@ describe("Options page", function () {
             );
         });
 
+        it("says when a client of that name was revoked, also once the revoke record is written after its request was listed", async function () {
+            // a revoked agent pairs again at once: its request can be listed before the
+            // background has written the revoke record, and no other change follows
+            const revokedAt = "2026-03-01T10:00:00.000Z";
+            const request = {
+                requestId: "request-1",
+                clientName: "Codex",
+                requestedAt: now,
+            };
+            const p = await openStubbed([request]);
+            await waitForNames(p, ["Codex"]);
+            const helps = await p.$$eval(
+                "#agent-pairing .agent-pairing-list .pm-row-help",
+                (els) => els.map((el) => el.textContent),
+            );
+            expect(helps.filter((t) => t.startsWith("Paired before"))).toEqual([]);
+            await p.evaluate(
+                (listed) => (window.__pairing.requests = listed),
+                [{ ...request, revokedAt }],
+            );
+            const revoked = `Paired before, revoked on ${await p.evaluate(
+                (t) => new Date(t).toLocaleDateString(),
+                revokedAt,
+            )}`;
+            try {
+                await storageSet({
+                    agentRevokes: [
+                        { clientId: "client-1", clientName: "Codex", revokedAt },
+                    ],
+                });
+                await p.waitForFunction(
+                    (revoked) =>
+                        [
+                            ...document.querySelectorAll(
+                                "#agent-pairing .agent-pairing-list .pm-row-help",
+                            ),
+                        ].some((el) => el.textContent === revoked),
+                    { timeout: 5000 },
+                    revoked,
+                );
+            } finally {
+                await page.evaluate(
+                    () =>
+                        new Promise((r) =>
+                            chrome.storage.local.remove("agentRevokes", r),
+                        ),
+                );
+            }
+        });
+
         it("says what Revoke and the Agent access switch do", async function () {
             const p = await openStubbed([]);
             const text = (selector) =>
