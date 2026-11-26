@@ -290,11 +290,15 @@ The first time an agent uses PaperMemory, with any tool, PaperMemory asks you to
 PaperMemory opens no tab and does not take over your screen. The request waits for you, and shows up in several places:
 
 - **The toolbar icon** shows a badge with the number of requests waiting.
-- **The popup** shows a banner: "_the agent's name_ is waiting for your OK". Click it to open the options page on **Agent access**.
+- **The popup** shows a banner: "_the agent's name_ is waiting for your OK" and "Allow or deny it in PaperMemory's options (click here)". Click it to open the options page on **Agent access**.
 - **The options page** shows a card at the top, and the same requests in the **Agent access** section. In the left column, a red dot appears on **Agent access**.
-- **A system notification** says "_the agent's name_ wants to use PaperMemory" and "Click to allow or deny it in PaperMemory's options." It appears only if you allowed notifications in Step 2. Click it to open **Agent access**. PaperMemory shows at most one notification every 30 seconds: a request that comes sooner shows only on the badge, the banner and the cards.
+- **A system notification** says "_the agent's name_ wants to use PaperMemory" and "Click to allow or deny it in PaperMemory's options, then go back to your agent." It appears only if you allowed notifications in Step 2. Click it to open **Agent access**. PaperMemory shows at most one notification every 30 seconds: a request that comes sooner shows only on the badge, the banner and the cards.
 
-Each request names the agent and shows when it asked (with the date, if not today), with two buttons: **Allow** and **Deny**.
+Each request names the agent and shows when it asked (with the date, if not today), with two buttons: **Allow** and **Deny**. Under the name, it also shows:
+
+- the sessions waiting for it and the folder each one works in, for example "1 session waiting: protein-lm". `~` is your home folder.
+- "Paired before, revoked on _the day_", if you revoked an agent of that name (see [Revoking an agent](#revoking-an-agent)). PaperMemory cannot say it of an agent it has no record of, for example after its data in this browser was reset or restored from an older copy.
+- what Deny does: "Deny refuses this request and, for one minute, any new pairing request."
 
 The agent does not keep waiting for you: its call stops and the agent tells you something like this (the `pairing-required` answer):
 
@@ -302,9 +306,9 @@ The agent does not keep waiting for you: its call stops and the agent tells you 
 
 The name is the one the agent gives itself. PaperMemory removes invisible characters and extra spaces from it, so names that differ only by those are the same agent. Only allow a name you expect.
 
-There is no time limit. The request waits until you answer it or the agent's session ends. Up to 10 requests can wait at once. If the agent asks again while its request waits, from the same session or another one, it joins that request: you answer once, for all of them. When several sessions wait, the request says how many, for example "2 sessions waiting". If that is more than the sessions of this agent you started, something else on your computer may be using its name: click **Deny**. At most 16 sessions can wait for one request.
+There is no time limit. The request waits until you answer it or the agent's session ends. Up to 10 requests can wait at once. If the agent asks again while its request waits, from the same session or another one, it joins that request: you answer once, for all of them. The request says how many sessions wait and where, for example "3 sessions waiting: protein-lm, thesis, ~". The agent's tools name each folder: PaperMemory removes invisible characters from these names and cuts long ones to 32 characters. If you see more sessions, or other folders, than the sessions of this agent you started, something else on your computer may be using its name: click **Deny**. At most 16 sessions can wait for one request.
 
-- **Allow**: the page says "Allowed _the agent's name_." The agent appears under **Paired clients**. Tell the agent you allowed it: it then calls `connect` and goes on. PaperMemory does not ask again for this agent in this browser profile, unless you revoke it.
+- **Allow**: the page says "Allowed _the agent's name_. Go back to it and tell it you allowed it." The agent appears under **Paired clients**. Tell the agent you allowed it: it then calls `connect` and goes on. PaperMemory does not ask again for this agent in this browser profile, unless you revoke it.
 - **Deny**: the page says "Denied _the agent's name_." For one minute, PaperMemory refuses every new pairing request: if the agent tries again within that minute, it gets `rate-limited: The user denied a PaperMemory pairing request less than a minute ago, ...` and asks you whether to allow it.
 
 If the request is gone when you click (the agent's session ended, or you had already answered), the page says "This pairing request has expired or was already answered.": ask the agent to try again.
@@ -448,17 +452,17 @@ When more than one is connected, the agent asks you which one to use, and asks y
 
 ### Paired clients
 
-The options page lists the agents you allowed under **Agent access → Paired clients**, each with the date it was paired ("Paired on …") and a **Revoke** button. With none, it says "No paired clients yet."
+The options page lists the agents you allowed under **Agent access → Paired clients**, each with the date it was paired ("Paired on …") and a **Revoke** button: "A revoked agent must ask for your OK again before it can use your Memory." With none, it says "No paired clients yet."
 
 ### Revoking an agent
 
-Click **Revoke**. PaperMemory refuses that agent's requests at once, including the changes it had waiting, and the agent must ask for your OK again. Its next call sends a new pairing request right away (badge, banner, cards), and the agent tells you that PaperMemory no longer recognises it because you revoked its access, and on which day. Click **Allow** to let it back in, or **Deny** to keep it out.
+Click **Revoke**. PaperMemory refuses that agent's requests at once, including the changes it had waiting, and the agent must ask for your OK again. Its next call sends a new pairing request right away (badge, banner, cards), and the agent tells you that PaperMemory no longer recognises it because you revoked its access, and on which day. Its new request says "Paired before, revoked on _the day_". Click **Allow** to let it back in, or **Deny** to keep it out.
 
 PaperMemory keeps a short record of the agents you revoked (the last 50: their name and when) to say so. Agents never read it.
 
 ### Turning Agent access off
 
-Turn off **Enable Agent access**. PaperMemory closes the connection, and agents get the message `no PaperMemory library is connected`. A change an agent was making at that moment is not made: the agent gets `disabled: Agent access is off in PaperMemory's options`. The paired clients stay in the list, and work again when you turn Agent access back on, without a new pairing request.
+Turn off **Enable Agent access** ("Turning it off disconnects every agent, and keeps them paired."). PaperMemory closes the connection, and agents get the message `no PaperMemory library is connected`. A change an agent was making at that moment is not made: the agent gets `disabled: Agent access is off in PaperMemory's options`. The paired clients stay in the list, and work again when you turn Agent access back on, without a new pairing request.
 
 ## Update and uninstall
 

@@ -75,6 +75,19 @@ export const cleanClientName = (name) =>
         .slice(0, 64)
         .join("");
 
+/**
+ * A session's folder name as its pairing request shows it (its MCP server names it, so
+ * any program can): cleaned like a client's name (cleanClientName), at most 32
+ * characters, the last one an ellipsis when it is cut. Empty when nothing visible is left.
+ * @param {string} name The folder's name
+ * @returns {string} The name to show, or ""
+ */
+export const cleanFolderName = (name) => {
+    const clean = [...cleanClientName(name)];
+    if (!/[^\s\p{M}]/u.test(clean.join(""))) return "";
+    return (clean.length > 32 ? [...clean.slice(0, 31), "…"] : clean).join("");
+};
+
 // sort comparator on a string key, e.g. an ISO date
 const compareBy = (key) => (a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0);
 

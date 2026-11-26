@@ -570,11 +570,13 @@ describe("Agent access background", () => {
             badges.length = 0;
             broadcasts.length = 0;
             const cursor = await pair(3, "Cursor");
+            // its session named no folder (an MCP server older than these names)
             expect(cursor.pending).toEqual({
                 requestId: expect.any(String),
                 clientName: "Cursor",
                 requestedAt: expect.any(Number),
                 sessions: 1,
+                folders: [],
             });
             // the open options pages and popup ask for the list again
             expect(broadcasts).toEqual(["agent-pairing-changed"]);
@@ -793,7 +795,8 @@ describe("Agent access background", () => {
                 type: "basic",
                 iconUrl: extensionUrl("icons/icon-128.png"),
                 title: "Ampgnp.exe wants to use PaperMemory",
-                message: "Click to allow or deny it in PaperMemory's options.",
+                message:
+                    "Click to allow or deny it in PaperMemory's options, then go back to your agent.",
             });
             // the user clicks it from another application, with an options page open:
             // that page shows Agent access, its tab and window come to the front
@@ -937,6 +940,79 @@ describe("Agent access background", () => {
                 expect((await answerTo(id)).error.code).toBe("denied");
             }
             clock += 60000; // the Deny's cooldown
+        });
+
+        it("lists the folder each waiting session named, cleaned and shortened, and never shows them in the notification", async () => {
+            granted.add("notifications");
+            clock += 30000; // the last notification is older than that
+            const folders = [
+                [180, "papers-folder"],
+                [181, "~"],
+                [182, "‮thesis​"], // a right-to-left override, a zero-width space
+                [183, "x".repeat(64)],
+                [184, undefined], // an MCP server older than these names
+                [185, 42],
+                [186, "​ㅤ"], // nothing visible
+                [180, "another-folder"], // the same session asking again
+            ];
+            try {
+                for (const [conn, projectFolderName] of folders) {
+                    const named =
+                        projectFolderName === undefined
+                            ? undefined
+                            : { projectFolderName };
+                    send(conn, "pair", { clientName: "Pi" }, named);
+                }
+                let listed;
+                for (const start = now(); now() - start < 2000;) {
+                    listed = await requestOf("Pi");
+                    if (listed?.sessions === 7) break;
+                    await new Promise((resolve) => setTimeout(resolve, 5));
+                }
+                expect(listed.sessions).toBe(7);
+                expect(listed.folders).toEqual([
+                    "papers-folder",
+                    "~",
+                    "thesis",
+                    `${"x".repeat(31)}…`,
+                ]);
+                const shown = await waitFor(() =>
+                    notifications.get("pm-agent-pairing"),
+                );
+                expect(shown.title).toBe("Pi wants to use PaperMemory");
+                for (const name of ["papers-folder", "thesis", "x".repeat(31)]) {
+                    expect(JSON.stringify(shown)).not.toContain(name);
+                }
+            } finally {
+                granted.delete("notifications");
+                for (const conn of [180, 181, 182, 183, 184, 185, 186]) {
+                    fromHost({ type: "client-closed", conn });
+                }
+            }
+            expect(await listRequests()).toEqual([]);
+        });
+
+        it("says a request's client was paired before, and when it was revoked, from the latest revoke record of its name", async () => {
+            storage.agentRevokes = [
+                ...(storage.agentRevokes ?? []),
+                {
+                    clientId: "client-old-1",
+                    clientName: "Goose CLI",
+                    revokedAt: "2026-02-01T10:00:00.000Z",
+                },
+                {
+                    clientId: "client-old-2",
+                    clientName: "Goose CLI",
+                    revokedAt: "2026-03-01T10:00:00.000Z",
+                },
+            ];
+            // compared once cleaned, like the names
+            const goose = await pair(190, "Goose​  CLI", "Goose CLI");
+            expect(goose.pending.revokedAt).toBe("2026-03-01T10:00:00.000Z");
+            const other = await pair(191, "Goose");
+            expect(Object.keys(other.pending)).not.toContain("revokedAt");
+            for (const conn of [190, 191]) fromHost({ type: "client-closed", conn });
+            expect(await listRequests()).toEqual([]);
         });
 
         // the next writes of agentClients, held until `release` (a slow storage write)

@@ -100,9 +100,17 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   credential file per client name. The name is cleaned once, when the request arrives (see
   *Hardening decisions*), so names that differ only by invisible characters, spacing or
   Unicode composition join one request. Joining is visible
-  and bounded: the request's row in the options page says how many sessions wait for it
-  (`2 sessions waiting`) when several do, and at most 16 wait for one request (then
-  `busy`). An allowed request stays pending until its credential is stored, so that a
+  and bounded: the request's row in the options page says how many sessions wait for it and
+  the folder each one named (`3 sessions waiting: PaperMemory, thesis, ~`), and at most 16
+  wait for one request (then `busy`). The MCP server names the session's **Project folder**
+  (`~` for the home folder) in the `pair` request's `auth` (`projectFolderName`), which an
+  older extension ignores, so the field needs no protocol change; any program can send it,
+  so PaperMemory cleans it like a client's name, cuts it to 32 characters, shows it as text
+  in its own isolated box and never in the OS notification. A request whose client's name
+  has a **Revoke record** says `Paired before, revoked on <date>`. After **Allow**, the
+  options page says `Allowed <client>. Go back to it and tell it you allowed it.`, and the
+  notification asks the user to go back to their agent: the agent's call has already
+  answered, and only the user can tell it to go on. An allowed request stays pending until its credential is stored, so that a
   session of the same name asking meanwhile joins it instead of opening a new request; if
   its last session ended meanwhile, the stored client, which nobody received, is revoked at
   once and the options page says the request expired. Agents call the `connect` tool at the
@@ -244,7 +252,8 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   files on disk directly. Through the socket it can also join a waiting pairing request under
   the same client name, and so receive the credential the user allows (the file it could read
   anyway); the join is visible (the request's row says how many sessions wait, e.g.
-  `2 sessions waiting`) and bounded (at most 16 per request). It can also keep opening pairing
+  `2 sessions waiting: thesis, thesis`: a folder name proves nothing, any program can send
+  one) and bounded (at most 16 per request). It can also keep opening pairing
   requests: at most 10 wait, a Deny stops new ones for a minute, and PaperMemory shows at most
   one OS notification every 30 s (the badge, the banner and the cards still show each
   request). Neither transport defends against that (see *The Native Menace*,

@@ -18,6 +18,7 @@ import {
     isOwnAddition,
     checkRate,
     cleanClientName,
+    cleanFolderName,
 } from "@pmu/agentOps.js";
 // the agent tools' copy, which names their credential files (Node built-ins only)
 import { cleanClientName as agentCleanClientName } from "../agent/src/libraries.mjs";
@@ -550,6 +551,33 @@ describe("agentOps.js", () => {
                 "",
             ]) {
                 expect(agentCleanClientName(name)).toBe(cleanClientName(name));
+            }
+        });
+    });
+
+    describe("#cleanFolderName", () => {
+        it("cleans a session's folder name like a client's name", () => {
+            expect(cleanFolderName("PaperMemory")).toBe("PaperMemory");
+            expect(cleanFolderName("~")).toBe("~");
+            expect(cleanFolderName(" my  thesis​ ")).toBe("my thesis");
+            // a right-to-left override would turn the text around it
+            expect(cleanFolderName("‮gnp.exe‬")).toBe("gnp.exe");
+            expect(cleanFolderName("notes\u0007\n")).toBe("notes");
+            expect(cleanFolderName("Café")).toBe("Café");
+        });
+
+        it("cuts a long name to 32 characters, the last one an ellipsis", () => {
+            expect(cleanFolderName("a".repeat(32))).toBe("a".repeat(32));
+            expect(cleanFolderName("a".repeat(33))).toBe(`${"a".repeat(31)}…`);
+            expect([...cleanFolderName("🥧".repeat(40))]).toEqual([
+                ...Array(31).fill("🥧"),
+                "…",
+            ]);
+        });
+
+        it("is empty when nothing visible is left", () => {
+            for (const name of ["", "   ", "​⁠", "ㅤ", "́̂"]) {
+                expect(cleanFolderName(name)).toBe("");
             }
         });
     });
