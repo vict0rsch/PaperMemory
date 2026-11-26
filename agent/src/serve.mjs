@@ -111,15 +111,19 @@ function sessionFolderName(p) {
     return p.folder ? folderName(p.folder) : "";
 }
 
-/** The client's credential file, named by its name as PaperMemory pairs it (cleanClientName). Older agent tools named
- * it by the raw clientInfo.name: such a file, when there is none by the clean name, is renamed and used. */
-function credentialFile(libraryId, clientName) {
+/** The client's credential file by its clean name (`file`) and by the raw clientInfo.name older agent tools used (`raw`). */
+function credentialPaths(libraryId, clientName) {
     const named = (name) => {
         const clientKey = crypto.createHash("sha256").update(name).digest("hex").slice(0, 16);
         return path.join(os.homedir(), ".papermemory", "clients", safeName(libraryId), `${clientKey}.json`);
     };
-    const file = named(cleanClientName(clientName));
-    const raw = named(clientName);
+    return { file: named(cleanClientName(clientName)), raw: named(clientName) };
+}
+
+/** The client's credential file, named by its name as PaperMemory pairs it (cleanClientName). Older agent tools named
+ * it by the raw clientInfo.name: such a file, when there is none by the clean name, is renamed and used. */
+function credentialFile(libraryId, clientName) {
+    const { file, raw } = credentialPaths(libraryId, clientName);
     if (raw !== file && !fs.existsSync(file) && fs.existsSync(raw)) {
         try {
             fs.renameSync(raw, file);
@@ -349,10 +353,11 @@ export async function serve() {
     // refused the credential; `why`, if it says) or `unknown` (no answer in time, or the check failed). It neither
     // pairs nor deletes anything: `refused` is what pairAgain needs.
     async function accessOf(lib) {
-        const file = credentialFile(lib.libraryId, clientName());
+        // read only: a legacy raw-name file is not renamed here (listing has no side effects), see credentialFile
+        const { file, raw } = credentialPaths(lib.libraryId, clientName());
         let cred, protocol;
         try {
-            cred = readCredential(file);
+            cred = readCredential(file) ?? readCredential(raw);
             if (!cred) return { access: "not-paired" };
             protocol = negotiate(lib);
             const auth = { clientId: cred.clientId, secret: cred.secret, sessionId };
@@ -509,9 +514,10 @@ export async function serve() {
             // One that no longer recognises this client: it pairs again at once, as any call does. Several: only
             // reported; the first call naming it pairs again.
             if (libs.length === 1 && checked[0].refused) {
-                await pairAgain(libs[0], checked[0].refused).catch((err) => {
-                    if (err.pairing) errors.push(err);
-                });
+                // the targeted call: a legacy raw-name credential file is renamed (credentialFile) before it is replaced
+                const refused = { ...checked[0].refused, file: credentialFile(libs[0].libraryId, clientName()) };
+                // a failure that is not a pairing one (e.g. no lock) is told too, as errorText shows it
+                await pairAgain(libs[0], refused).catch((err) => errors.push(err));
             }
             const listed = libs.map((lib, i) => {
                 const { refused, ...access } = checked[i];

@@ -113,6 +113,26 @@ test("a socket replaced between probe and unlink survives", async () => {
     assert.ok(fs.lstatSync(sockPath).isSocket(), "the new socket must not be unlinked");
 });
 
+test("a socket that is not the canonical one of the id it announces is ignored; the canonical one is kept once", async () => {
+    const home = tempHome();
+    await fakeLibrary(home, ID_A, "Chrome · aaaaaa");
+    await fakeLibrary(home, ID_B, "Firefox · bbbbbb");
+    // a second socket, named for ID_B, announcing ID_A: not what requests for ID_A reach
+    const impostor = net.createServer((socket) => {
+        socket.on("data", (d) => {
+            const req = JSON.parse(d.toString().split("\n")[0]);
+            const result = { protocolMin: 1, protocolMax: 1, libraryId: ID_A, label: "Impostor", browser: "Chrome" };
+            socket.write(JSON.stringify({ id: req.id, ok: true, result }) + "\n");
+        });
+    });
+    servers.push(impostor);
+    const other = path.join(home, ".papermemory", "sock", "other.sock");
+    await new Promise((resolve) => impostor.listen(other, resolve));
+    const libs = await listLibraries();
+    assert.deepEqual(libs.map((l) => [l.libraryId, l.label]).sort(), [[ID_A, "Chrome · aaaaaa"], [ID_B, "Firefox · bbbbbb"]]);
+    assert.ok(fs.lstatSync(other).isSocket(), "a live socket is not unlinked");
+});
+
 test("errors carry their code; a socket that fails or closes is not-connected, never the system's own text", async () => {
     const home = tempHome();
     const code = (expected, message) => (e) => e.code === expected && message.test(e.message);
