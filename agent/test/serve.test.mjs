@@ -347,7 +347,8 @@ test("pairs on first use, saves the credential, sends auth; unauthorized deletes
     json(await s.call("search_papers", { query: "x", library: "auto", projectKey: "from-the-model" }));
     const pair = seen.find((r) => r.op === "pair");
     assert.deepEqual(pair.args, { clientName: CLIENT });
-    assert.equal(pair.auth, undefined);
+    // the session's folder, shown next to the request: no credential
+    assert.deepEqual(pair.auth, { projectFolderName: "demo-project" });
     assert.equal(pair.protocol, 1);
     const search = seen.at(-1);
     assert.equal(search.op, "search_papers");
@@ -848,6 +849,20 @@ test("get_project without a Project still asks for pairing", async () => {
     assert.equal(JSON.parse(r.content[0].text).project, null);
     assert.equal(r.content[1].text, PAIRING_REQUIRED);
     assert.equal(seen.filter((x) => x.op === "pair").length, 1);
+    // the home folder is named `~`, not by the user's name
+    assert.deepEqual(seen.find((x) => x.op === "pair").auth, { projectFolderName: "~" });
+    await s.close();
+});
+
+test("the pairing request names the session's folder: its MCP root's name, also after set_project({none: true})", async () => {
+    const home = installedHome();
+    const seen = await fakeLibrary(home, { pair: () => held().promise });
+    const [demo, rooted] = projectDirs("demo-project", "thèse 2026");
+    const s = await startServe({ home, cwd: demo, roots: [{ uri: pathToFileURL(rooted).href, name: "rooted" }] });
+    const r = await s.call("set_project", { none: true }); // no Project, and pairing-required after its answer
+    assert.equal(JSON.parse(r.content[0].text).project, null);
+    assert.equal(r.content[1].text, PAIRING_REQUIRED);
+    assert.deepEqual(seen.find((x) => x.op === "pair").auth, { projectFolderName: "thèse 2026" });
     await s.close();
 });
 

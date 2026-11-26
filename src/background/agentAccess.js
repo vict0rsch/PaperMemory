@@ -27,6 +27,7 @@ import {
     checkRate,
     removeControlChars,
     cleanClientName,
+    cleanFolderName,
     sha256Hex,
 } from "@pmu/agentOps.js";
 import {
@@ -248,7 +249,8 @@ const addClient = async (clientName) => {
 
 // revoke a client: its queued changes are refused, as revoked. A revoke the user made
 // (options page), not PaperMemory's own, leaves a revoke record (agentRevokes, the last
-// 50: its cleaned name and when), so that its next requests say when it was revoked
+// 50: its cleaned name and when), so that its next requests say when it was revoked,
+// and so does a pairing request of that name in the options page
 const revokeClient = async (clientId, byUser) => {
     const revokedAt = new Date().toISOString();
     revokedClients.set(clientId, revokedAt);
@@ -802,7 +804,8 @@ const notifyPairing = async (pending) => {
         type: "basic",
         iconUrl: chrome.runtime.getURL("icons/icon-128.png"),
         title: `${pending.clientName} wants to use PaperMemory`,
-        message: "Click to allow or deny it in PaperMemory's options.",
+        message:
+            "Click to allow or deny it in PaperMemory's options, then go back to your agent.",
     });
 };
 
@@ -810,9 +813,14 @@ const notifyPairing = async (pending) => {
 // waits, listed in the options page, until the user decides (every waiter gets the
 // decision) or no connection waits for it anymore. The same client asking again, on
 // any connection, joins its request (at most 16 wait for one, then busy); the options
-// page shows how many sessions wait
+// page shows how many sessions wait, and the folder each one named
+// (auth.projectFolderName, cleaned: cleanFolderName), never the notification
 const pair = async (request, clientName) => {
-    const waiter = { port: request.port, id: request.id, conn: request.conn };
+    const folder =
+        typeof request.auth?.projectFolderName === "string"
+            ? cleanFolderName(request.auth.projectFolderName)
+            : "";
+    const waiter = { port: request.port, id: request.id, conn: request.conn, folder };
     const asked = [...pairings.values()].find((p) => p.clientName === clientName);
     if (asked) {
         if (asked.waiters.length >= MAX_PAIRING_WAITERS) {
@@ -854,14 +862,28 @@ const pair = async (request, clientName) => {
 };
 
 // the pending pairing requests, for the options page and the popup, oldest first, with
-// the number of connections (Agent sessions) waiting for each
-const listPairings = () =>
-    [...pairings.values()].map(({ requestId, clientName, requestedAt, waiters }) => ({
-        requestId,
-        clientName,
-        requestedAt,
-        sessions: new Set(waiters.map((waiter) => waiter.conn)).size,
-    }));
+// the number of connections (Agent sessions) waiting for each, the folders they named
+// (the first one each named), and when the user last revoked a client of that name, if
+// a revoke record says so
+const listPairings = async () => {
+    const records = (await getStorage("agentRevokes")) ?? [];
+    return [...pairings.values()].map((pending) => {
+        const { requestId, clientName, requestedAt, waiters } = pending;
+        const folders = new Map(); // conn => the folder its first request named
+        for (const { conn, folder } of waiters) {
+            if (!folders.has(conn)) folders.set(conn, folder);
+        }
+        const revoked = records.filter((r) => r.clientName === clientName).at(-1);
+        return {
+            requestId,
+            clientName,
+            requestedAt,
+            sessions: folders.size,
+            folders: [...folders.values()].filter(Boolean),
+            ...(revoked && { revokedAt: revoked.revokedAt }),
+        };
+    });
+};
 
 // the user's decision on a pending pairing request, accepted once, only from the
 // options page (isValidPairSender); anything but `allow: true` denies it. The request
@@ -1115,7 +1137,8 @@ const onExtensionMessage = (message, sender, sendResponse) => {
         message.type === "agent-pairing-requests" &&
         (isOptionsPage(sender) || isPopup(sender))
     ) {
-        sendResponse(listPairings());
+        listPairings().then(sendResponse, () => sendResponse([]));
+        return true;
     } else if (message.type === "agent-status" && isOptionsPage(sender)) {
         sendResponse(status);
     } else if (

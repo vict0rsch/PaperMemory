@@ -179,7 +179,8 @@ port → `agentAccess.js` in the background → operation handlers.
   memory, with no time limit, until the user decides in the options page or no connection
   waits for them (up to 10 at once; a client name already waiting, compared once cleaned
   by `cleanClientName`, joins its request, up to 16 sessions, which the options page
-  counts; an allowed request stays pending until its credential is stored); it
+  counts and lists by the folder each named in the `pair` request's `auth`, cleaned by
+  `cleanFolderName`; an allowed request stays pending until its credential is stored); it
   never opens a tab for them: their number goes on the toolbar badge (cleared when a new
   worker starts), open pages are told when they change, and an OS notification names a new
   one, at most one every 30 s, when `notifications` is granted (its click, listened to
@@ -215,8 +216,9 @@ port → `agentAccess.js` in the background → operation handlers.
   in the click's gesture), connection status (under "Connected", "Update available" when
   the Native host's version is older than `RECOMMENDED_AGENT_TOOLS_VERSION`) and the
   **Paired clients** list with Revoke.
-  The pairing requests waiting for the user are listed, with Allow / Deny, when each asked
-  and how many sessions wait for it when several do, in a card above
+  The pairing requests waiting for the user are listed, with Allow / Deny, when each asked,
+  how many sessions wait for it and their folders, `Paired before, revoked on <date>` when
+  a revoke record has that client's name, and what Deny does, in a card above
   the settings and in that section, whose side-nav item gets a red dot; the background
   accepts a decision only from the options page in a tab (any options tab), for a pending
   request, once. The popup shows a banner while one waits, which opens the options page on

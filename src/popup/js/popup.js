@@ -308,7 +308,7 @@ const showPairingBanner = (requests) => {
     const text = document.createElement("div");
     text.append(
         title,
-        `Allow or deny ${others ? "them" : "it"} in PaperMemory's options`,
+        `Allow or deny ${others ? "them" : "it"} in PaperMemory's options (click here)`,
     );
     const banner = document.createElement("button");
     banner.className = "pm-banner";

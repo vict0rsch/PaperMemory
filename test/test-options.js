@@ -1908,7 +1908,7 @@ describe("Options page", function () {
         };
         /** The client names listed in a card, as text */
         const names = (p, card) =>
-            p.$$eval(`${card} .agent-pairing-list bdi`, (els) =>
+            p.$$eval(`${card} .agent-pairing-list .pm-row-label bdi`, (els) =>
                 els.map((el) => el.textContent),
             );
         const shown = (p, selector) =>
@@ -1924,7 +1924,7 @@ describe("Options page", function () {
                             JSON.stringify(
                                 [
                                     ...document.querySelectorAll(
-                                        `${card} .agent-pairing-list bdi`,
+                                        `${card} .agent-pairing-list .pm-row-label bdi`,
                                     ),
                                 ].map((el) => el.textContent),
                             ) === JSON.stringify(expected),
@@ -1960,7 +1960,9 @@ describe("Options page", function () {
                 { type: "agent-pair-decision", requestId: "request-1", allow: true },
             ]);
             await waitForNames(p, [hostile]);
-            expect(await outcome(p)).toBe("Allowed Claude Code.");
+            expect(await outcome(p)).toBe(
+                "Allowed Claude Code. Go back to it and tell it you allowed it.",
+            );
             expect(await shown(p, "#agent-nav-dot")).toBe(true);
             // Deny, at the top: none waits, the dot goes, the cards keep the outcome
             await settle(); // request-2 moved to the top
@@ -2066,9 +2068,12 @@ describe("Options page", function () {
             expect(await shown(p, "#agent-nav-dot")).toBe(false);
         });
 
-        it("says when each request was made, with the date unless today, and how many sessions wait when several do", async function () {
+        it("says when each request was made, with the date unless today, how many sessions wait and their folders, when a client of that name was revoked, and what Deny does", async function () {
             const earlier = Date.now() - 2 * 24 * 3600 * 1000;
             const today = Date.now();
+            const revokedAt = "2026-03-01T10:00:00.000Z";
+            // a folder's name is an agent's: markup and a right-to-left override stay text
+            const hostileFolder = "<img src=x onerror=alert(1)>‮evil";
             const p = await openStubbed([
                 { requestId: "request-1", clientName: "Codex", requestedAt: earlier },
                 {
@@ -2076,6 +2081,21 @@ describe("Options page", function () {
                     clientName: "Claude Code",
                     requestedAt: today,
                     sessions: 3,
+                },
+                {
+                    requestId: "request-3",
+                    clientName: "Gemini",
+                    requestedAt: today,
+                    sessions: 3,
+                    folders: ["PaperMemory", "thesis", "~"],
+                    revokedAt,
+                },
+                {
+                    requestId: "request-4",
+                    clientName: "Aider",
+                    requestedAt: today,
+                    sessions: 1,
+                    folders: [hostileFolder],
                 },
             ]);
             const help = await p.$$eval(
@@ -2087,8 +2107,8 @@ describe("Options page", function () {
                         ),
                     ),
             );
-            const [date, earlierTime, todayTime] = await p.evaluate(
-                (earlier, today) => {
+            const [date, earlierTime, todayTime, revokedDate] = await p.evaluate(
+                (earlier, today, revokedAt) => {
                     const time = (t) =>
                         new Date(t).toLocaleTimeString([], {
                             hour: "2-digit",
@@ -2098,16 +2118,60 @@ describe("Options page", function () {
                         new Date(earlier).toLocaleDateString(),
                         time(earlier),
                         time(today),
+                        new Date(revokedAt).toLocaleDateString(),
                     ];
                 },
                 earlier,
                 today,
+                revokedAt,
             );
             const asked = "to search your Memory and add papers to it";
+            const deny =
+                "Deny refuses this request and, for one minute, any new pairing request.";
             expect(help).toEqual([
-                [`Asked on ${date} at ${earlierTime} ${asked}`],
-                [`Asked at ${todayTime} ${asked}`, "3 sessions waiting"],
+                [`Asked on ${date} at ${earlierTime} ${asked}`, deny],
+                [`Asked at ${todayTime} ${asked}`, "3 sessions waiting", deny],
+                [
+                    `Asked at ${todayTime} ${asked}`,
+                    "3 sessions waiting: PaperMemory, thesis, ~",
+                    `Paired before, revoked on ${revokedDate}`,
+                    deny,
+                ],
+                [
+                    `Asked at ${todayTime} ${asked}`,
+                    `1 session waiting: ${hostileFolder}`,
+                    deny,
+                ],
             ]);
+            // each folder in its own box, as text
+            const folders = await p.$$eval(
+                "#agent-pairing .agent-pairing-list .pm-row-help bdi",
+                (els) => els.map((el) => el.textContent),
+            );
+            expect(folders).toEqual(["PaperMemory", "thesis", "~", hostileFolder]);
+            expect(await p.$$eval(".agent-pairing-list img", (els) => els.length)).toBe(
+                0,
+            );
+        });
+
+        it("says what Revoke and the Agent access switch do", async function () {
+            const p = await openStubbed([]);
+            const text = (selector) =>
+                p.$eval(selector, (el) => el.textContent.replace(/\s+/g, " ").trim());
+            expect(
+                await text("[data-k='agents ai mcp paired clients revoke pairing'] p"),
+            ).toBe(
+                "The agents you allowed. A revoked agent must ask for your OK again before it can use your Memory.",
+            );
+            const toggleRow = await p.$eval("#agent-access-toggle", (el) =>
+                el
+                    .closest("label")
+                    .querySelector(".pm-row-help")
+                    .textContent.replace(/\s+/g, " "),
+            );
+            expect(toggleRow).toContain(
+                "Turning it off disconnects every agent, and keeps them paired.",
+            );
         });
 
         it("keeps long names, and names with stacked marks, inside their rows, clear of the buttons and of the lines under them", async function () {

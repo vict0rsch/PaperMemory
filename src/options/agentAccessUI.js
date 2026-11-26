@@ -161,7 +161,8 @@ const showOutcome = () => {
             status.replaceChildren(
                 `${decided} `,
                 element("bdi", "", outcome.clientName),
-                ".",
+                // its agent waits for the user to say so
+                outcome.allow ? ". Go back to it and tell it you allowed it." : ".",
             );
         }
     }
@@ -190,9 +191,19 @@ const askedWhen = (requestedAt) => {
     return `on ${date.toLocaleDateString()} at ${time}`;
 };
 
-// a pairing request: the client's name and when it asked, with Allow and Deny, and how
-// many sessions wait for it when several do (sessions of the same name join one
-// request: the user sees when something else joined)
+// how many sessions wait for a request, and the folders they named, each in its own box
+// (bdi: agents name them, so their text direction cannot change the text around them)
+const sessionsLine = ({ sessions, folders = [] }) => {
+    const waiting = `${sessions} session${sessions > 1 ? "s" : ""} waiting`;
+    if (!folders.length) return [waiting];
+    const names = folders.map((folder) => element("bdi", "", folder));
+    return [`${waiting}: `, ...names.flatMap((name, i) => (i ? [", ", name] : [name]))];
+};
+
+// a pairing request: the client's name and when it asked, with Allow and Deny; the
+// sessions waiting for it, with their folders (sessions of the same name join one
+// request: the user sees when something else joined), when a client of that name was
+// revoked, and what Deny does
 const makeRequestRow = (request) => {
     const buttons = ["Allow", "Deny"].map((label) => {
         const button = element("button", "pm-btn", label);
@@ -206,11 +217,22 @@ const makeRequestRow = (request) => {
             `Asked ${askedWhen(request.requestedAt)} to search your Memory and add papers to it`,
         ),
     ];
-    if (request.sessions > 1) {
+    if (request.sessions > 1 || request.folders?.length) {
+        help.push(element("div", "pm-row-help", ...sessionsLine(request)));
+    }
+    if (request.revokedAt) {
+        const revokedOn = new Date(request.revokedAt).toLocaleDateString();
         help.push(
-            element("div", "pm-row-help", `${request.sessions} sessions waiting`),
+            element("div", "pm-row-help", `Paired before, revoked on ${revokedOn}`),
         );
     }
+    help.push(
+        element(
+            "div",
+            "pm-row-help",
+            "Deny refuses this request and, for one minute, any new pairing request.",
+        ),
+    );
     const row = {
         since: Date.now(),
         buttons,

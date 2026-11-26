@@ -99,6 +99,13 @@ function folderName(folder) {
     return Array.from(path.basename(folder).replace(CONTROL_CHARS, "")).slice(0, 64).join("");
 }
 
+/** The session's folder as its pairing request names it, so that the user sees which session asks: the Project
+ * folder's name, also without a Project, `~` for the home folder; none for `/` or a folder that cannot be resolved. */
+function sessionFolderName(p) {
+    if (p.folder === realOrSelf(os.homedir())) return "~";
+    return p.folder ? folderName(p.folder) : "";
+}
+
 /** The client's credential file, named by its name as PaperMemory pairs it (cleanClientName). Older agent tools named
  * it by the raw clientInfo.name: such a file, when there is none by the clean name, is renamed and used. */
 function credentialFile(libraryId, clientName) {
@@ -243,10 +250,15 @@ export async function serve() {
         let pending = pairing.get(lib.libraryId);
         if (!pending) {
             pending = (async () => {
-                const r = await request(lib.libraryId, "pair", { clientName: clientName() }, null, {
-                    protocol,
-                    timeoutMs: PAIR_REQUEST_TIMEOUT_MS,
-                });
+                // shown next to the request; an older extension ignores `auth` on `pair`
+                const folder = sessionFolderName(await projectFolder);
+                const r = await request(
+                    lib.libraryId,
+                    "pair",
+                    { clientName: clientName() },
+                    folder ? { projectFolderName: folder } : null,
+                    { protocol, timeoutMs: PAIR_REQUEST_TIMEOUT_MS },
+                );
                 const created = { clientName: clientName(), clientId: r.clientId, secret: r.secret };
                 saveCredential(file, created);
                 return created;

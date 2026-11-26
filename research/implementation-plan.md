@@ -105,6 +105,9 @@ conn}`. Logs contain only `{time, conn, id, op, ok, code}`.
 projectKey?, projectFolderName?, projectLabel?}`, all set by the MCP server, never from tool
 arguments. `projectKey` and `projectFolderName` are absent when the server has no **Project**;
 `projectLabel` is present only after the agent called `set_project({label})` in this process.
+`pair` may carry `auth = {projectFolderName}`, the session's folder name, with or without a
+**Project** (`~` for the home folder), which the options page shows next to the request
+(cleaned, ≤ 32 characters); older extensions ignore it.
 
 **Extension ops.**
 

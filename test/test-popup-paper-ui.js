@@ -1003,7 +1003,7 @@ describe("Test PaperMemory Popup UI - Known Paper Page", function () {
                 await page.waitForSelector("#pairing-banner");
                 expect(await banner()).toEqual({
                     title: `${hostile} and 1 other agent are waiting for your OK`,
-                    help: "Allow or deny them in PaperMemory's options",
+                    help: "Allow or deny them in PaperMemory's options (click here)",
                     images: 0,
                     shown: true,
                 });
@@ -1028,7 +1028,7 @@ describe("Test PaperMemory Popup UI - Known Paper Page", function () {
                 await notifyPairingChanged(browser);
                 await waitForTitle("Codex is waiting for your OK");
                 expect((await banner()).help).toBe(
-                    "Allow or deny it in PaperMemory's options",
+                    "Allow or deny it in PaperMemory's options (click here)",
                 );
                 // none left
                 await page.evaluate(() => (window.__pairing.requests = []));
