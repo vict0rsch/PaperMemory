@@ -113,11 +113,11 @@ arguments. `projectKey` and `projectFolderName` are absent when the server has n
 
 | op | args | result |
 |---|---|---|
-| `hello` | — | `{protocolMin, protocolMax, libraryId, label, browser, paperCount, recommendedToolsVersion}` |
+| `hello` | — | `{protocolMin, protocolMax, libraryId, label, browser, recommendedToolsVersion}`: nothing about the Memory, as any program on the socket may send it (older extensions also send `paperCount`, which the MCP server ignores) |
 | `pair` | `{clientName}` | `{clientId, secret}` after **Allow**; else `denied` / `timeout` (120 s) |
 | `search_papers` | `{query, limit 1–50 (20), offset ≥ 0}` | `{total, papers:[Summary]}` |
 | `get_paper` | `{id}` | `Summary` + `bibtex`, `note` |
-| `list_tags` | — | `{tags:[{tag, count}]}` |
+| `list_tags` | — | `{tags:[{tag, count}], paperCount}`; `paperCount`, the number of papers in the Library, is additive (older extensions omit it) |
 | `add_paper` | `{url, tags[], reason, note?}`; `url` may be a DOI (a doi.org URL, `doi:…` or a bare `10.…`), resolved to the page it is registered to (DOI Handle API) and added as that page | `{status, id?, paper?, resolvedUrl?, code?, message?}`; `status` ∈ `stored`, `already-present`, `unsupported-url`, `failed`, `timeout-may-complete`; `unsupported-url` and `failed` carry `code` (one of: `unsupported-url`, `doi-unresolved`; `rate-limited`, `refused`, `not-found`, `site-error`, `parse-failed`, `write-failed`, `deleted-meanwhile`, `internal`) and `message`; for a DOI, `unsupported-url` carries `resolvedUrl` (no Source supports that page) or the code `doi-unresolved` |
 | `get_project_info` | — | `{label, tag, paperCount}`, or `{label:null}` before the Project's first add/attach (needs a Project; strictly read-only, never updates the label) |
 | `attach_paper` | `{id}` | `Summary` (needs a Project) |
@@ -152,7 +152,13 @@ message starts with `PaperMemory no longer recognises <client> (<why>).` (worded
 `revokedAt`), or the refusal of that `pair`, and never runs again by itself. Tool
 `connect({library?})` pairs up front, or checks the credential with an authenticated
 `list_tags`, and answers `{paired: true, alreadyPaired, clientName, library}`; agents call it
-right after confirming the Project. PaperMemory opens no tab: pending requests show as a toolbar badge count,
+right after confirming the Project. Tool `list_libraries` answers each live Library's `hello`
+fields with `access`, from an authenticated `list_tags` per Library it holds a credential for
+(in parallel, 3 s each): `paired` (with that answer's `paperCount`, when given), `not-paired`,
+`no-longer-recognised` (with `why`, worded as in `pairing-required`, when given) or `unknown`
+(no answer in time, or the check failed); with exactly one Library, `not-paired` and
+`no-longer-recognised` pair (again) at once, as above, the `pairing-required` coming after the
+list; with several, nothing is paired or deleted. PaperMemory opens no tab: pending requests show as a toolbar badge count,
 a popup banner, cards in the options page and, with the optional `notifications` permission
 (requested with `nativeMessaging`), an OS notification.
 
@@ -289,8 +295,8 @@ and a log file that never contains a test secret. Package `npm test` passes.
 `hello` to each `*.sock`, 3 s timeout, unlink on ECONNREFUSED/ENOENT), `resolveLibrary(arg)`
 (`auto` only with exactly one live, else an error listing labels), `negotiate(hello)`,
 `request(libraryId, op, args, auth)` (timeout 15 s; 130 s for `pair` and queued ops). The
-`libraries` command prints a JSON array of `{libraryId, label, browser, paperCount,
-protocolMin, protocolMax}`.
+`libraries` command prints a JSON array of `{libraryId, label, browser,
+protocolMin, protocolMax}` (no paper count: it holds no credential).
 Verify: unit test with a fake socket server under a temp `HOME`: `auto` with 0/1/2 libraries,
 negotiation overlap/no-overlap; `node dist/cli.mjs libraries` with no sockets prints `[]`.
 

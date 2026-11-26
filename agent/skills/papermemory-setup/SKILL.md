@@ -22,7 +22,13 @@ Run `~/.papermemory/bin/papermemory-mcp libraries`:
 
 - "no such file or directory": the agent tools are not installed. Step 1.
 - `[]`: no browser is connected. Step 2.
-- One entry per connected Library: the connection works. See the table.
+- One entry per connected Library: the agent tools are installed and the browser is connected. It does not say whether you may use it: call `list_libraries`.
+
+`list_libraries` gives each Library's `access`, checked with it just now:
+
+- `paired`: it works.
+- `not-paired`, or `no-longer-recognised` (tell the user its `why`): step 3. With one Library, `list_libraries` already asked the user: follow its `pairing-required` (see the table).
+- `unknown`: it did not answer in time. Call `list_libraries` again; if it stays `unknown`, run step 2's check.
 
 | Tool message | What to do |
 | --- | --- |
@@ -50,6 +56,6 @@ No PaperMemory tools at all: check `claude mcp list` or `codex mcp list` (or the
     - "Connected", then "Update available": it works; to update, `npx -y papermemory-mcp@latest install`, then new agent sessions. If the line stays, the user turns Agent access off and on.
     - "PaperMemory is older than the agent tools": the user updates the extension.
     - "Permission refused": turn the switch on again and click Allow.
-3. **Pair.** Call `connect`. PaperMemory opens no tab. If it answers `pairing-required`, relay the quoted sentence of its message verbatim. The user sees a red badge on the PaperMemory toolbar icon, a banner in its popup and a notification (if they allowed notifications): they click the PaperMemory toolbar icon (red badge) and then the banner '<your name> is waiting for your OK', or the notification, or open PaperMemory's settings → Agent access, then click Allow next to your name. There is no time limit: the request waits until the user answers or your session ends. When the user says they allowed you, call `connect` again. Check: `connect` answers `paired: true` and the agent is listed under Paired clients.
+3. **Pair.** Call `connect`. PaperMemory opens no tab. If it answers `pairing-required`, relay the quoted sentence of its message verbatim. The user sees a red badge on the PaperMemory toolbar icon, a banner in its popup and a notification (if they allowed notifications): they click the PaperMemory toolbar icon (red badge) and then the banner '<your name> is waiting for your OK', or the notification, or open PaperMemory's settings → Agent access, then click Allow next to your name. There is no time limit: the request waits until the user answers or your session ends. When the user says they allowed you, call `connect` again. Check: `connect` answers `paired: true` (and `list_libraries` shows the Library with `access` `paired`), and the agent is listed under Paired clients.
 
 Then follow the `papermemory` skill.

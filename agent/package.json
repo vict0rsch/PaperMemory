@@ -1,6 +1,6 @@
 {
     "name": "papermemory-mcp",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "description": "MCP server and native host giving local AI agents access to a PaperMemory library",
     "type": "module",
     "bin": {

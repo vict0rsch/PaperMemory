@@ -334,13 +334,14 @@ async function startServe(home, cwd, clientName) {
     });
     send({ method: "notifications/initialized" });
     return {
-        /** A tool call: `{isError, text, json}`; an error's text is `<code>: <message>`. */
+        /** A tool call: `{isError, text, texts, json}`; an error's text is `<code>: <message>`; `texts`: each part's. */
         async call(name, args = {}) {
             const result = await rpc("tools/call", { name, arguments: args });
-            const text = result.content.map((c) => c.text).join("\n");
+            const texts = result.content.map((c) => c.text);
             return {
                 isError: result.isError === true,
-                text,
+                text: texts.join("\n"),
+                texts,
                 json: result.isError ? undefined : JSON.parse(result.content[0].text),
             };
         },
@@ -537,13 +538,15 @@ export async function runSuite(driver) {
         const s1 = await serve(alpha, CLIENT);
         let projectTag, arxiv, openreview, userPaper;
 
-        await check("list_libraries lists the browser's Library", async () => {
-            const libs = ok(await s1.call("list_libraries"));
+        await check("list_libraries lists the browser's Library, paired at once, with its paper count", async () => {
+            // its hello, which any program on the socket gets, tells nothing about the Memory
+            assert.equal(lib.paperCount, undefined);
+            const libs = ok(await s1.call("list_libraries")); // pairs e2e-agent (auto-allowed)
             assert.deepEqual(
-                libs.map((l) => l.libraryId),
-                [lib.libraryId],
+                libs.map((l) => [l.libraryId, l.access, typeof l.paperCount]),
+                [[lib.libraryId, "paired", "number"]],
             );
-            return libs[0].label;
+            return `${libs[0].label}, ${libs[0].paperCount} papers`;
         });
 
         await check("search_papers before any add creates no agentProjects entry", async () => {
@@ -802,6 +805,45 @@ export async function runSuite(driver) {
             } finally {
                 await page.close();
             }
+        });
+
+        await check("revoke → list_libraries: no-longer-recognised, revoked today, then pairing-required; paired again at once", async () => {
+            const name = "e2e-list-revoked";
+            const s = await serve(alpha, name);
+            assert.equal(ok(await s.call("list_libraries"))[0].access, "paired"); // pairs (auto-allowed)
+            const page = await openOptions(driver.browser, driver.optionsUrl);
+            try {
+                const listed = () =>
+                    page.evaluate(
+                        (n) => [...document.querySelectorAll("#agent-clients-list bdi")].some((b) => b.textContent === n),
+                        name,
+                    );
+                await waitFor(`${name} in the Paired clients`, listed, 10_000);
+                await clickRevoke(page, name);
+                // the list shows the change once the background has written it
+                await waitFor(`${name} gone from the Paired clients`, async () => !(await listed()), 10_000);
+            } finally {
+                await page.close();
+            }
+            const d = new Date();
+            const today = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0"));
+            const why = `the user revoked its access in Agent access on ${today.join("-")}`;
+            const r = await s.call("list_libraries");
+            assert.ok(r.isError, r.text);
+            assert.equal(r.texts.length, 2, r.text);
+            assert.deepEqual(
+                JSON.parse(r.texts[0]).map((l) => [l.libraryId, l.access, l.why, l.paperCount]),
+                [[lib.libraryId, "no-longer-recognised", why, undefined]],
+            );
+            const pairing = `pairing-required: PaperMemory no longer recognises ${name} (${why}). `;
+            assert.ok(r.texts[1].startsWith(pairing), r.texts[1]);
+            // its new pairing request, which a test build allows at once
+            const again = ok(await s.call("list_libraries"));
+            assert.deepEqual(
+                again.map((l) => [l.access, typeof l.paperCount]),
+                [["paired", "number"]],
+            );
+            return `paired again, ${again[0].paperCount} papers`;
         });
 
         await check("host SIGKILL → reconnect < 10 s", async () => {

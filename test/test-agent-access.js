@@ -555,13 +555,39 @@ describe("Agent access background", () => {
             });
         });
 
-        it("answers hello with its protocol range and the agent tools version it recommends", async () => {
-            expect((await request(4, "hello", {})).result).toMatchObject({
+        it("answers hello with its protocol range and the agent tools version it recommends, and nothing about the Memory", async () => {
+            const { result } = await request(4, "hello", {});
+            expect(result).toMatchObject({
                 protocolMin: 1,
                 protocolMax: 1,
-                paperCount: expect.any(Number),
                 recommendedToolsVersion: RECOMMENDED_AGENT_TOOLS_VERSION,
             });
+            // any program that opens the socket asks it, without a credential: the
+            // Library's id, label and browser, no paper count
+            expect(Object.keys(result).sort()).toEqual([
+                "browser",
+                "label",
+                "libraryId",
+                "protocolMax",
+                "protocolMin",
+                "recommendedToolsVersion",
+            ]);
+        });
+
+        it("answers list_tags with the number of papers in the Memory, to a paired client only", async () => {
+            const papers = Object.keys(storage.papers).filter(
+                (k) => !k.startsWith("__"),
+            );
+            expect(papers.length).toBeGreaterThan(0);
+            const { result } = await request(4, "list_tags", {}, auth);
+            expect(result).toEqual({
+                tags: expect.any(Array),
+                paperCount: papers.length,
+            });
+            const neverAuth = { ...auth, clientId: "client-never-paired" };
+            const refused = await request(4, "list_tags", {}, neverAuth);
+            expect(refused.error.code).toBe("unauthorized");
+            expect(refused).not.toHaveProperty("result");
         });
 
         it("lists a pairing request for the user, counted on the toolbar badge, without opening a tab or bringing a window to the front", async () => {
