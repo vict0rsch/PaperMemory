@@ -33,7 +33,7 @@ Run `~/.papermemory/bin/papermemory-mcp libraries`:
 | `protocol-mismatch: Update the PaperMemory extension` | The user updates the extension |
 | `A newer version of PaperMemory's agent tools is available` | Tell the user once, then go on: everything keeps working. When they want to update, they run `npx -y papermemory-mcp@latest install` and start a new agent session |
 | `pairing-required: Stop and ask the user before doing anything else with PaperMemory. Tell them: ...` | Stop. Relay the quoted sentence verbatim and wait; once the user says they allowed you, call `connect` (step 3) |
-| `unauthorized: ... the user must pair it again ...` | Step 3 |
+| `pairing-required: PaperMemory no longer recognises <your name> (...). Stop and ask the user ...` | The same, and tell the user why, from the parentheses: `the user revoked its access in Agent access on <date>`, or `<browser>'s PaperMemory has no record of it, ...`. A new pairing request already waits for them (step 3) |
 | `disabled: Agent access is off in PaperMemory's options` | The user turns Agent access back on (step 2); this client stays paired |
 | `denied: ... access to PaperMemory. Do not ask again unless the user says otherwise` | Ask whether they meant it. If not, wait one minute, call `connect` again, and the user clicks Allow next to your name (step 3) |
 | `rate-limited: The user denied a PaperMemory pairing request less than a minute ago ...` | Ask whether they meant it; if not, wait one minute, call `connect` again (step 3) |

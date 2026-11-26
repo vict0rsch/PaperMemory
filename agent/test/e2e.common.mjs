@@ -718,16 +718,19 @@ export async function runSuite(driver) {
             assert.equal(errorCode(await s1.call("get_paper", { id: arxiv.id })), "not-found");
         });
 
-        await check("wrong secret → unauthorized", async () => {
+        await check("wrong secret → pairing-required, no record of it; paired again at once", async () => {
             const s = await serve(alpha, "e2e-wrong-secret");
             ok(await s.call("search_papers", { query: "x" })); // pairs
             const file = credentialFile(home, lib.libraryId, "e2e-wrong-secret");
             const cred = JSON.parse(fs.readFileSync(file, "utf8"));
             fs.writeFileSync(file, JSON.stringify({ ...cred, secret: crypto.randomBytes(32).toString("hex") }));
             const r = await s.call("search_papers", { query: "x" });
-            assert.equal(errorCode(r), "unauthorized");
-            assert.match(r.text, /pair it again/);
-            assert.ok(!fs.existsSync(file), "the MCP server deleted the rejected credential");
+            assert.equal(errorCode(r), "pairing-required");
+            const why = /^pairing-required: PaperMemory no longer recognises e2e-wrong-secret \(\w+'s PaperMemory has no record of it, /;
+            assert.match(r.text, why);
+            // the MCP server deleted the rejected credential and paired again at once (a test build allows at once)
+            assert.notEqual(JSON.parse(fs.readFileSync(file, "utf8")).clientId, cred.clientId);
+            ok(await s.call("search_papers", { query: "x" }));
         });
 
         await check("25 concurrent append_note keep all 25 lines", async () => {
@@ -746,7 +749,7 @@ export async function runSuite(driver) {
             assert.equal(reply.result.libraryId, lib.libraryId, "the host still serves new connections");
         });
 
-        await check("revoke during 10 queued add_tags → the rest unauthorized", async () => {
+        await check("revoke during 10 queued add_tags → the rest pairing-required, revoked today; paired again at once", async () => {
             const s = await serve(alpha, "e2e-revoke");
             ok(await s.call("search_papers", { query: "x" })); // pairs once, before the burst
             const page = await openOptions(driver.browser, driver.optionsUrl);
@@ -776,11 +779,26 @@ export async function runSuite(driver) {
                 const aheadMs = Date.now() - start;
                 net.reset();
                 const refused = outcomes.filter((r) => r.isError);
-                refused.forEach((r) => assert.equal(errorCode(r), "unauthorized"));
+                // PaperMemory says why, and when: the local day
+                const d = new Date();
+                const today = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0"));
+                const why = `PaperMemory no longer recognises e2e-revoke (the user revoked its access in Agent access on ${today.join("-")}). `;
+                refused.forEach((r) => assert.ok(r.text.startsWith(`pairing-required: ${why}`), r.text));
                 assert.ok(refused.length > 0, "every add_tags ran before the revoke");
                 const paperTags = ok(await s1.call("get_paper", { id: userPaper.id })).tags;
                 tags.forEach((t, i) => assert.equal(paperTags.includes(t), !outcomes[i].isError, t));
-                return `${refused.length}/10 unauthorized; revoked at ${revokedAt} ms, the adds ahead ended at ${aheadMs} ms`;
+                // the refusals sent one new pairing request, which a test build allows at once
+                ok(await s.call("search_papers", { query: "x" }));
+                if (driver.storage) {
+                    const clients = Object.values(await driver.storage("agentClients"));
+                    assert.equal(clients.filter((c) => c.clientName === "e2e-revoke").length, 1);
+                    const records = await driver.storage("agentRevokes");
+                    assert.deepEqual(
+                        records.map((r) => r.clientName),
+                        ["e2e-revoke"],
+                    );
+                }
+                return `${refused.length}/10 pairing-required; revoked at ${revokedAt} ms, the adds ahead ended at ${aheadMs} ms`;
             } finally {
                 await page.close();
             }

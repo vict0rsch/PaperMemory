@@ -77,7 +77,10 @@ function requestOnSocket(sockPath, op, args, auth, { protocol, timeoutMs }) {
             }
             if (reply.ok) return finish(resolve, reply.result);
             const e = reply.error || {};
-            finish(reject, opError(e.code || "internal", e.message || "PaperMemory returned an error"));
+            const err = opError(e.code || "internal", e.message || "PaperMemory returned an error");
+            // why PaperMemory refuses a client: a code and when it was revoked, which serve.mjs puts in words
+            if (e.code === "unauthorized") Object.assign(err, { why: e.why, revokedAt: e.revokedAt });
+            finish(reject, err);
         });
         socket.on("error", (err) => finish(reject, err));
         socket.on("close", () =>

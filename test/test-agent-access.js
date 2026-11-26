@@ -29,6 +29,7 @@ describe("Agent access background", () => {
                     "memoryRecovery",
                     "agentAccess",
                     "agentClients",
+                    "agentRevokes",
                     "prefs",
                 ]),
             ).toEqual(["papers", "prefs"]);
@@ -995,6 +996,9 @@ describe("Agent access background", () => {
             // the options page says the request expired
             expect(await deciding).toBe(false);
             expect(pairedNames()).not.toContain("Kilo");
+            // PaperMemory revoked it, not the user: no revoke record
+            const recorded = (storage.agentRevokes ?? []).map((r) => r.clientName);
+            expect(recorded).not.toContain("Kilo");
             expect(await listRequests()).toEqual([]);
             expect(badges.at(-1)).toBe(0);
             expect(await answerTo(kilo.id, 50)).toBeNull();
@@ -1345,18 +1349,124 @@ describe("Agent access background", () => {
                     "2026-01-01T00:00:00.000Z",
             );
 
-        it("refuses a change at its commit point if its client was revoked since the job started", async () => {
+        const NOT_PAIRED = "This client is not paired with PaperMemory, or was revoked";
+        const optionsPageNoTab = { url: extensionUrl("options.html") };
+        const revoke = (clientId) =>
+            toBackground({ type: "agent-revoke", clientId }, optionsPageNoTab);
+        const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
+        it("refuses a client the user revoked as revoked, with when, from its revoke record; one it does not know, or a wrong secret, as unknown", async () => {
+            const clientAuth = { ...auth, clientId: "client-gemini" };
+            storage.agentClients["client-gemini"] = {
+                clientName: "Gemini\u200b  CLI", // stored before names were cleaned
+                secretHash: await sha256Hex(clientAuth.secret),
+                pairedAt: "2026-01-01T00:00:00.000Z",
+                lastSeenAt: "2026-01-01T00:00:00.000Z",
+            };
+            expect((await request(60, "list_tags", {}, clientAuth)).ok).toBe(true);
+            expect(await revoke("client-gemini")).toBe(true);
+            // its id, its name as PaperMemory shows it, and when
+            const record = storage.agentRevokes.at(-1);
+            expect(record).toEqual({
+                clientId: "client-gemini",
+                clientName: "Gemini CLI",
+                revokedAt: expect.stringMatching(ISO),
+            });
+            expect(storage.agentClients).not.toHaveProperty(["client-gemini"]);
+            expect((await request(60, "list_tags", {}, clientAuth)).error).toEqual({
+                code: "unauthorized",
+                message: NOT_PAIRED,
+                why: "revoked",
+                revokedAt: record.revokedAt,
+            });
+            // a worker started since knows it from its record only
+            const earlier = "2026-02-03T04:05:06.000Z";
+            storage.agentRevokes = [
+                ...storage.agentRevokes,
+                { clientId: "client-earlier", clientName: "Aider", revokedAt: earlier },
+            ];
+            const earlierAuth = { ...auth, clientId: "client-earlier" };
+            expect(
+                (await request(60, "search_papers", { query: "x" }, earlierAuth)).error,
+            ).toEqual({
+                code: "unauthorized",
+                message: NOT_PAIRED,
+                why: "revoked",
+                revokedAt: earlier,
+            });
+            // no record: never paired here, its record is gone, or PaperMemory's data was
+            // restored from an older copy; a wrong secret too
+            const unknown = {
+                code: "unauthorized",
+                message: NOT_PAIRED,
+                why: "unknown",
+            };
+            const neverAuth = { ...auth, clientId: "client-never-paired" };
+            expect((await request(60, "list_tags", {}, neverAuth)).error).toEqual(
+                unknown,
+            );
+            const wrongSecret = { ...auth, secret: "44".repeat(32) };
+            const wrong = await request(
+                60,
+                "add_tags",
+                { id: paperId, tags: ["x"] },
+                wrongSecret,
+            );
+            expect(wrong.error).toEqual(unknown);
+            expect(Object.keys(wrong.error)).not.toContain("revokedAt");
+            // the offscreen document never reads the records
+            expect(filterStorageRequest("get", ["agentRevokes"])).toEqual([]);
+        });
+
+        it("keeps the revoke records of the user's last 50 revokes", async () => {
+            const names = Array.from({ length: 51 }, (_, i) => `Bulk ${i}`);
+            names.forEach((clientName, i) => {
+                storage.agentClients[`client-bulk-${i}`] = {
+                    clientName,
+                    secretHash: "0".repeat(64),
+                    pairedAt: "2026-01-01T00:00:00.000Z",
+                    lastSeenAt: "2026-01-01T00:00:00.000Z",
+                };
+            });
+            for (let i = 0; i < 51; i++)
+                expect(await revoke(`client-bulk-${i}`)).toBe(true);
+            expect(storage.agentRevokes).toHaveLength(50);
+            expect(storage.agentRevokes.map((r) => r.clientName)).toEqual(
+                names.slice(1),
+            );
+            // a client already revoked (or never paired) leaves no record
+            expect(await revoke("client-bulk-50")).toBe(true);
+            expect(await revoke("client-unknown")).toBe(true);
+            expect(storage.agentRevokes).toHaveLength(50);
+            expect(storage.agentRevokes.at(-1).clientName).toBe("Bulk 50");
+        });
+
+        it("refuses a change at its commit point if its client was revoked since the job started, and the changes queued behind it, as revoked", async () => {
             const ownId = "Arxiv-2101.00005";
             const clientAuth = await pairWithOwnAddition("client-revoked", ownId);
             const release = holdMemoryQueue();
             const deleting = send(15, "delete_paper", { id: ownId }, clientAuth);
             expect(await passedChecks(clientAuth.clientId)).toBe(true);
-            const revoke = { type: "agent-revoke", clientId: clientAuth.clientId };
-            const options = { url: extensionUrl("options.html") };
-            expect(await toBackground(revoke, options)).toBe(true);
+            const tagging = send(
+                15,
+                "add_tags",
+                { id: paperId, tags: ["x"] },
+                clientAuth,
+            );
+            await new Promise((resolve) => setTimeout(resolve, 100)); // queued
+            expect(await revoke(clientAuth.clientId)).toBe(true);
+            const revoked = {
+                code: "unauthorized",
+                message: NOT_PAIRED,
+                why: "revoked",
+                revokedAt: storage.agentRevokes.at(-1).revokedAt,
+            };
+            expect(storage.agentRevokes.at(-1).clientId).toBe(clientAuth.clientId);
             await release();
-            expect((await answerTo(deleting)).error.code).toBe("unauthorized");
+            expect((await answerTo(tagging)).error).toEqual(revoked);
+            expect((await answerTo(deleting)).error).toEqual(revoked);
             expect(storage.papers).toHaveProperty([ownId]);
+            expect(storage.papers[paperId].tags).not.toContain("x");
         });
 
         // last: turning Agent access off disconnects from the Native host

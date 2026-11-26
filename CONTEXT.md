@@ -92,6 +92,10 @@ _Avoid_: plugin, bridge, connector
 An agent client (e.g. Claude Code, Codex) that the user has allowed once to access a **Library**, until the user revokes it.
 _Avoid_: app, connection, user
 
+**Revoke record**:
+What a **Library** keeps of a **Paired client** the user revoked (which client, its name and when, for the user's recent revokes), so that PaperMemory can say that it was revoked, and when, to that client's agent and to the user.
+_Avoid_: blocklist, ban (a revoked client may ask again)
+
 **Agent session**:
 The lifetime of one **MCP server** process for one **Paired client**, identified by an opaque random id the **MCP server** creates and never shows the agent.
 _Avoid_: conversation, run, connection
@@ -146,6 +150,7 @@ _Avoid_: delete request, trash
 - A paper an agent adds goes through the same **Detect** → **Parse** → **Store** pipeline as a visited page; the **Review tag**, **Project tag** and **Provenance** are applied inside **Store**, with its first write (**Provenance** only when that write creates the paper); a paper that write creates then gets `Added by <client>: <reason>` in its note.
 - If the paper is already in the **Library** (same id, a URL resolving to it, or a fuzzy match by title), the add is an **Attach**: the agent's tags, the **Review tag** and the **Project tag** are added, the paper keeps its id, metadata and note, and no **Provenance** is written, so it never becomes an **Own addition**.
 - An **Agent session** belongs to exactly one **Paired client**; revoking the client ends all its sessions.
+- A revoked client's next call sends a new **Pairing request** at once; with a **Revoke record**, its agent is told that the user revoked it, and when.
 - A **Project** is shared by every **Paired client** working in the same **Project folder** (same **Project tag**), but **Own additions** stay per client: another client in the same Project can only put a **Deletion flag**.
 
 ## Example dialogue

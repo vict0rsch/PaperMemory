@@ -155,7 +155,10 @@ port → `agentAccess.js` in the background → operation handlers.
   or `connect`, `get_project` and `list_libraries` included (`list_libraries` only when
   exactly one Library is connected): the call answers `pairing-required`
   after ~2 s while the `pair` request stays open, with no time limit, until the user decides
-  or the process exits with its stdin, and later calls wait for it; when the Library
+  or the process exits with its stdin, and later calls wait for it; a credential the Library
+  refuses (`unauthorized`) is deleted and the client pairs again at once, the call answering
+  `pairing-required` that starts with why, worded from the answer's `why` code and
+  `revokedAt` (never running the call again), or the Library's refusal; when the Library
   recommends newer agent tools, its first answer of `connect` or `get_project` that is not
   an error tells the agent so, once per process), `src/libraries.mjs` (socket
   discovery, version negotiation and comparison, requests), `src/install.mjs` + `browsers.mjs` +
@@ -168,7 +171,9 @@ port → `agentAccess.js` in the background → operation handlers.
   injected `pushSyncPapers`, the message handler and `setPairingBadge`): connects the
   native port, answers `hello` with its protocol range and the agent tools version it
   recommends (`RECOMMENDED_AGENT_TOOLS_VERSION`, raised only once that version is on npm),
-  authorizes every op (per-client secret hash, rate limit, bounded queue),
+  authorizes every op (per-client secret hash, rate limit, bounded queue; a refused client
+  gets `unauthorized` with why: `revoked` and `revokedAt` from the revoke record a user's
+  revoke writes, else `unknown`),
   runs one serialized mutation queue with per-job deadlines, handles pairing and the
   storage proxy, and re-connects from a 1-minute `alarms` alarm. Pairing requests wait in
   memory, with no time limit, until the user decides in the options page or no connection
@@ -365,8 +370,10 @@ The `papers` key holds an `{ id → paper }` map plus a `__dataVersion` sentinel
 Other top-level keys: `prefs`/menu checks, `autoTags`, `ignoreSources`,
 `urlHashToId`, sync state, and periodic backups. Agent access adds `agentAccess`
 (`{enabled}`), `agentLibrary` (`{libraryId}`), `agentClients` (paired clients: name,
-secret hash, timestamps), `agentProjects` (`{[projectHash]: {label, tag, createdAt}}`)
-and `agentReopenOptions`; the pure operations live in `agentOps.js`. `unlimitedStorage` is requested so
+secret hash, timestamps), `agentProjects` (`{[projectHash]: {label, tag, createdAt}}`),
+`agentRevokes` (revoke records: `[{clientId, clientName, revokedAt}]`, the user's last 50
+revokes, oldest first) and `agentReopenOptions`; like every `agent*` key, the offscreen
+document's storage proxy never reads them. The pure operations live in `agentOps.js`. `unlimitedStorage` is requested so
 the library can grow without quota errors.
 
 ### Migration

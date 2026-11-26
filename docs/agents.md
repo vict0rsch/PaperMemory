@@ -452,7 +452,9 @@ The options page lists the agents you allowed under **Agent access → Paired cl
 
 ### Revoking an agent
 
-Click **Revoke**. PaperMemory refuses that agent's requests at once, including the changes it had waiting. If the agent tries again, a new pairing request appears (badge, banner, cards): click **Deny** to keep it out.
+Click **Revoke**. PaperMemory refuses that agent's requests at once, including the changes it had waiting, and the agent must ask for your OK again. Its next call sends a new pairing request right away (badge, banner, cards), and the agent tells you that PaperMemory no longer recognises it because you revoked its access, and on which day. Click **Allow** to let it back in, or **Deny** to keep it out.
+
+PaperMemory keeps a short record of the agents you revoked (the last 50: their name and when) to say so. Agents never read it.
 
 ### Turning Agent access off
 
@@ -576,9 +578,9 @@ Agents often repeat PaperMemory's messages in their own words. The word before t
 | `protocol-mismatch: Update the PaperMemory extension` or `unknown-op: Unknown operation: update the PaperMemory extension` | The extension is too old for the agent tools. | [Update the extension](#in-the-options-page). |
 | ``protocol-mismatch: Run `npx -y papermemory-mcp@latest install` `` | The agent tools are too old for the extension. | Run it, then start a new agent session. |
 | "A newer version of PaperMemory's agent tools is available" | PaperMemory recommends a newer version of the agent tools than this session runs. They still work. Agents say it once per session. | Run `npx -y papermemory-mcp@latest install`, then start a new agent session (see [Update](#update)). |
-| `unauthorized: PaperMemory no longer accepts <agent>: the user must pair it again (...)` | You revoked the agent, or PaperMemory no longer knows it (for example after you reinstalled the extension). | Its next call asks you again (a pairing request appears): allow it, or deny it to keep it out. |
 | `disabled: Agent access is off in PaperMemory's options` | You turned Agent access off while the agent was making a change: the change was not made. The agent stays allowed. | Turn Agent access back on, then ask the agent to try again. |
-| `pairing-required`, with "Stop and ask the user before doing anything else with PaperMemory. Tell them: ..." | This agent is not allowed in this browser profile yet (or no longer): PaperMemory is waiting for your OK. | Click **Allow** next to the agent under **Agent access** (see [Allow the agent](#allow-the-agent)), then tell the agent you allowed it. |
+| `pairing-required`, with "Stop and ask the user before doing anything else with PaperMemory. Tell them: ..." | This agent is not allowed in this browser profile yet: PaperMemory is waiting for your OK. | Click **Allow** next to the agent under **Agent access** (see [Allow the agent](#allow-the-agent)), then tell the agent you allowed it. |
+| `pairing-required`, starting with "PaperMemory no longer recognises _the agent_ (...)." | PaperMemory refused the agent's key, and the agent's call already sent a new pairing request. Between the parentheses, why: "the user revoked its access in Agent access on _the day_" (see [Revoking an agent](#revoking-an-agent)), or "_the browser_'s PaperMemory has no record of it, for example after its data was restored from an older copy". It has no record either of an agent you revoked more than 50 revokes ago, or before PaperMemory kept these records. | The same: allow it, then tell the agent; or click **Deny** to keep it out. |
 | `denied: The user denied <agent> access to PaperMemory. ...` | You clicked Deny. | If it was a mistake, wait one minute and ask the agent to try again. |
 | `rate-limited: The user denied a PaperMemory pairing request less than a minute ago, ...` | After a Deny, PaperMemory refuses pairing requests for one minute. | To allow the agent, wait one minute and ask it to try again. |
 | `rate-limited: At most 30 changes per minute` | Each agent can make 30 changes per minute. | Wait one minute. |
@@ -615,7 +617,7 @@ An answer that is not a success carries a code: the word before the colon in an 
 | `bad-args` | PaperMemory refuses an argument; the message names it and the rule. Also: several libraries are connected and the agent named none, or a name that fits several. | Fixes its call, or asks you which library. |
 | `busy` | Too many changes or pairing requests are waiting. | Tries again later, or asks you to answer the pairing requests. |
 | `timeout` | PaperMemory did not answer, or did not finish the change, in time. | Tries again. |
-| `pairing-required`, `denied`, `unauthorized` | You have not allowed the agent yet, denied it, or revoked it. | Relays the message and waits for you (see [Allow the agent](#allow-the-agent)). |
+| `pairing-required`, `denied` | You have not allowed the agent yet (or no longer: you revoked it, or PaperMemory has no record of it), or denied it. | Relays the message and waits for you (see [Allow the agent](#allow-the-agent)). |
 | `disabled` | Agent access was turned off during the change. | Asks you to turn it back on. |
 | `not-connected` | No library is connected (or not the one the agent named), or its browser quit during the request. | Asks you to open the browser with Agent access on. |
 | `not-installed`, `protocol-mismatch`, `unknown-op` | The agent tools' install is incomplete, or the extension and the agent tools need an update. | Tells you the command or the update the message names. |
