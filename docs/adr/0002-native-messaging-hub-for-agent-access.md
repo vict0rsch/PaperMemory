@@ -153,7 +153,11 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   PaperMemory's refusal of the new request (`rate-limited`, `busy`, `denied`, `disabled`). It
   never runs the refused call again by itself, even when the user allows within the wait (a
   test build allows at once): the agent always learns that it was refused, and a change the
-  user's revoke stopped is not made unasked. The first version deleted the credential and
+  user's revoke stopped is not made unasked. `list_libraries` checks the credentials too (see
+  *Multi-library routing*): with exactly one Library connected, a refused one is deleted and
+  the client pairs again the same way, the `pairing-required` coming after the list; with
+  several, it is only reported, and the first call naming that Library does it. The first
+  version deleted the credential and
   said that the next call would ask the user: the user then looked for a request that did not
   exist yet. Why is a fixed code in the `unauthorized` answer, which the MCP server puts in
   words, never PaperMemory's text: `revoked`, with when (`revokedAt`), or `unknown`. For it,
@@ -335,6 +339,23 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
 - **Multi-library routing.** Each profile's host names its socket after the `libraryId`
   (validated as a UUID and sanitized). The MCP server lists live Libraries on demand (never
   polls) and requires an explicit `libraryId` when more than one is connected.
+  `list_libraries` tells the agent whether it may use each one now (`access`): it checks each
+  credential it holds with one authenticated read, connect's `list_tags`, all in parallel and
+  each within 3 s, and reports `paired`, `not-paired` (no credential), `no-longer-recognised`
+  (refused, with `why` worded as in `pairing-required`) or `unknown` (no answer in time, or the
+  check failed), so that neither the agent nor the setup skill takes a credential file for a
+  working pairing. Only with exactly one Library connected does it pair, or pair again, at once
+  (see above); with several it only reports, and no Library gets a request the user did not
+  choose.
+- **Only a Paired client learns anything about the Memory, its paper count included.**
+  `hello` answers any program that can open the socket, without a credential, so it carries
+  the protocol range, `libraryId`, label, browser and recommended agent tools version, nothing
+  about the Memory. The paper count it used to carry now comes with `list_tags` (`paperCount`,
+  an additive field), and `list_libraries` shows it only for the Libraries it found `paired`.
+  An older extension still announces it in `hello`, which the MCP server no longer reads, and
+  gives none with `list_tags`, so no count shows for it; an older MCP server gets none from a
+  newer extension, and shows none. The `papermemory-mcp libraries` command, which holds no
+  credential, shows only that the agent tools are installed and the browser connected.
 - **Gist sync stays last-writer-wins.** Agent writes are ordinary writes followed by a push;
   an agent addition can be lost if another device pushes first, exactly like a user edit today.
   Accepted for v1 and documented for users. A pull that finds this browser's own last upload

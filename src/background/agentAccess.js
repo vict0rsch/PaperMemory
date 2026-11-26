@@ -46,7 +46,7 @@ export const PROTOCOL_MAX = 1;
 // the agent tools (papermemory-mcp) version PaperMemory recommends: older tools that
 // share a protocol version keep working, and the user is told an update is available.
 // Raise it only once that version is published on npm
-export const RECOMMENDED_AGENT_TOOLS_VERSION = "0.1.1";
+export const RECOMMENDED_AGENT_TOOLS_VERSION = "0.1.2";
 
 const HOST_NAME = "org.papermemory.agent";
 const KEEPALIVE_ALARM = "pm-agent-keepalive";
@@ -348,7 +348,10 @@ const READS = {
             result: { ...paperSummary(paper), bibtex: paper.bibtex, note: paper.note },
         };
     },
-    list_tags: ({ papers }) => ({ result: listTags(papers) }),
+    // with the number of papers: only a paired client learns it (hello gives none)
+    list_tags: ({ papers }) => ({
+        result: { ...listTags(papers), paperCount: countPapers(papers) },
+    }),
     get_project_info: async ({ papers, projectHash }) => {
         const projects = (await getStorage("agentProjects")) ?? {};
         if (!projects.hasOwnProperty(projectHash)) return { result: { label: null } };
@@ -919,13 +922,14 @@ const decidePairing = async (message, sender) => {
 // -----  Requests  -----
 // ----------------------
 
-const hello = async () => ({
+// any program that opens the socket gets it, without a credential: nothing about the
+// Memory (a paired client gets its paper count from list_tags)
+const hello = () => ({
     protocolMin: PROTOCOL_MIN,
     protocolMax: PROTOCOL_MAX,
     libraryId: library.libraryId,
     label: library.label,
     browser: library.browser,
-    paperCount: countPapers((await getStorage("papers")) ?? {}),
     // an MCP server older than this tells its agent once; older ones ignore it
     recommendedToolsVersion: RECOMMENDED_AGENT_TOOLS_VERSION,
 });
@@ -952,7 +956,7 @@ const answer = async (request, protocol) => {
     if (op === "hello" || op === "pair") {
         const invalid = validateArgs(op, args, {});
         if (invalid) return { error: invalid };
-        if (op === "hello") return { result: await hello() };
+        if (op === "hello") return { result: hello() };
         // the one name compared, shown, stored and written in Provenance
         return pair(request, cleanClientName(args.clientName));
     }

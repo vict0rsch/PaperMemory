@@ -131,11 +131,11 @@ export async function listLibraries(hooks = {}) {
             const h = await requestOnSocket(sockPath, "hello", {}, null, {
                 timeoutMs: PROBE_TIMEOUT_MS,
             });
+            // not the `paperCount` an older extension announces: only a paired client gets it (list_libraries)
             return {
                 libraryId: h.libraryId,
                 label: h.label,
                 browser: h.browser,
-                paperCount: h.paperCount,
                 protocolMin: h.protocolMin,
                 protocolMax: h.protocolMax,
                 recommendedToolsVersion: h.recommendedToolsVersion, // absent from older extensions

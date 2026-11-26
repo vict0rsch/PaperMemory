@@ -157,7 +157,10 @@ port → `agentAccess.js` in the background → operation handlers.
   exactly one Library is connected): the call answers `pairing-required`
   after ~2 s while the `pair` request stays open, with no time limit, until the user decides
   or the process exits with its stdin, and later calls wait for it; `get_project` checks the
-  credential with an authenticated read, also without a Project; a credential the Library
+  credential with an authenticated read, also without a Project; `list_libraries` checks
+  each Library's credential with one (`list_tags`, in parallel, 3 s each) and reports its
+  `access`: `paired`, with the `paperCount` that read gives, `not-paired`,
+  `no-longer-recognised`, with why, or `unknown`; a credential the Library
   refuses (`unauthorized`) is deleted (only while its file still holds it, checked under a
   lock file next to it that saving a credential takes too, so that one another session saved
   meanwhile is kept) and the client pairs again at once, the call answering
@@ -173,11 +176,12 @@ port → `agentAccess.js` in the background → operation handlers.
   only.
 - **`src/background/agentAccess.js`** (initialised from `background.js` with the
   injected `pushSyncPapers`, the message handler and `setPairingBadge`): connects the
-  native port, answers `hello` with its protocol range and the agent tools version it
-  recommends (`RECOMMENDED_AGENT_TOOLS_VERSION`, raised only once that version is on npm),
-  authorizes every op (per-client secret hash, rate limit, bounded queue; a refused client
-  gets `unauthorized` with why: `revoked` and `revokedAt` from the revoke record a user's
-  revoke writes, else `unknown`),
+  native port, answers `hello`, which any program on the socket may send, with its protocol
+  range and the agent tools version it recommends (`RECOMMENDED_AGENT_TOOLS_VERSION`, raised
+  only once that version is on npm) and nothing about the Memory (a paired client gets the
+  paper count with `list_tags`), authorizes every op (per-client secret hash, rate limit,
+  bounded queue; a refused client gets `unauthorized` with why: `revoked` and `revokedAt`
+  from the revoke record a user's revoke writes, else `unknown`),
   runs one serialized mutation queue with per-job deadlines, handles pairing and the
   storage proxy, and re-connects from a 1-minute `alarms` alarm. Pairing requests wait in
   memory, with no time limit, until the user decides in the options page or no connection

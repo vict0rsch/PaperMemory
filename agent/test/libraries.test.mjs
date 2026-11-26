@@ -33,7 +33,7 @@ function fakeLibrary(home, libraryId, label, extra = {}) {
             const req = JSON.parse(d.toString().split("\n")[0]);
             const result =
                 req.op === "hello"
-                    ? { protocolMin: 1, protocolMax: 1, libraryId, label, browser: "Chrome", paperCount: 3, ...extra }
+                    ? { protocolMin: 1, protocolMax: 1, libraryId, label, browser: "Chrome", ...extra }
                     : { echoedOp: req.op, auth: req.auth, protocol: req.protocol };
             socket.write(JSON.stringify({ id: req.id, ok: true, result }) + "\n");
         });
@@ -53,11 +53,12 @@ test("auto with 0 libraries errors", async () => {
 
 test("auto with 1 library resolves it; request round-trips auth and protocol", async () => {
     const home = tempHome();
-    await fakeLibrary(home, ID_A, "Chrome · aaaaaa", { recommendedToolsVersion: "0.2.0" });
+    // an older extension also announces its paper count, to anyone: not kept
+    await fakeLibrary(home, ID_A, "Chrome · aaaaaa", { recommendedToolsVersion: "0.2.0", paperCount: 3 });
     const lib = await resolveLibrary("auto");
     assert.equal(lib.libraryId, ID_A);
     assert.deepEqual(Object.keys(lib).sort(), [
-        "browser", "label", "libraryId", "paperCount", "protocolMax", "protocolMin", "recommendedToolsVersion",
+        "browser", "label", "libraryId", "protocolMax", "protocolMin", "recommendedToolsVersion",
     ]);
     assert.equal(lib.recommendedToolsVersion, "0.2.0");
     const r = await request(ID_A, "search_papers", { query: "x" }, { clientId: "c" }, { protocol: 1 });
@@ -175,15 +176,29 @@ test("isOlderVersion compares major.minor.patch, ignores prereleases, and is fal
     }
 });
 
-test("`libraries` command prints [] with no sockets", async () => {
+// `papermemory-mcp libraries` in `home`: its exit code and what it printed
+function librariesCommand(home) {
     const dist = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
-    const home = tempHome();
-    const out = await new Promise((resolve) => {
+    return new Promise((resolve) => {
         const c = spawn(process.execPath, [dist, "libraries"], { env: { ...process.env, HOME: home } });
         let s = "";
         c.stdout.on("data", (d) => (s += d));
         c.on("close", (code) => resolve({ s, code }));
     });
+}
+
+test("`libraries` command prints [] with no sockets", async () => {
+    const out = await librariesCommand(tempHome());
     assert.equal(out.code, 0);
     assert.deepEqual(JSON.parse(out.s), []);
+});
+
+test("`libraries` command gives no paper count, not even the one an older extension announces", async () => {
+    const home = tempHome();
+    await fakeLibrary(home, ID_A, "Chrome · aaaaaa", { paperCount: 3 });
+    const out = await librariesCommand(home);
+    assert.equal(out.code, 0);
+    assert.deepEqual(JSON.parse(out.s), [
+        { libraryId: ID_A, label: "Chrome · aaaaaa", browser: "Chrome", protocolMin: 1, protocolMax: 1 },
+    ]);
 });

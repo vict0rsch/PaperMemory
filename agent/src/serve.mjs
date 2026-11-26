@@ -32,6 +32,8 @@ const PAIR_REQUEST_TIMEOUT_MS = 2 ** 31 - 1;
 // a credential file's lock is held for a few file operations: one older than this was left by a process that ended
 // while holding it
 const CREDENTIAL_LOCK_STALE_MS = 10_000;
+// how long list_libraries waits for each Library to answer its access check
+const ACCESS_CHECK_TIMEOUT_MS = 3_000;
 const CONTROL_CHARS = /\p{Cc}/gu;
 
 const TAG_RENAME_HINT =
@@ -256,17 +258,20 @@ export async function serve() {
 
     // Why PaperMemory no longer recognises this client, worded from the code and date of its `unauthorized`
     // answer, never from its text: `revoked` (on the local day it was revoked) or `unknown`. An extension older
-    // than these codes gives none.
-    function noLongerRecognised(err, lib) {
+    // than these codes gives none (null).
+    function whyNotRecognised(err, lib) {
         const at = new Date(typeof err.revokedAt === "string" ? err.revokedAt : NaN);
         const day = [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0"));
         const on = Number.isNaN(at.getTime()) ? "" : ` on ${day.join("-")}`;
-        const why =
-            err.why === "revoked"
-                ? `the user revoked its access in Agent access${on}`
-                : err.why === "unknown"
-                  ? `${browserOf(lib)}'s PaperMemory has no record of it, for example after its data was restored from an older copy`
-                  : null;
+        return err.why === "revoked"
+            ? `the user revoked its access in Agent access${on}`
+            : err.why === "unknown"
+              ? `${browserOf(lib)}'s PaperMemory has no record of it, for example after its data was restored from an older copy`
+              : null;
+    }
+
+    function noLongerRecognised(err, lib) {
+        const why = whyNotRecognised(err, lib);
         return `PaperMemory no longer recognises ${clientName()}${why ? ` (${why})` : ""}. `;
     }
 
@@ -307,10 +312,24 @@ export async function serve() {
 
     const ensurePaired = async (lib) => credentialFor(lib, negotiate(lib), credentialFile(lib.libraryId, clientName()));
 
+    // PaperMemory refused the credential `cred` of `file` (its `unauthorized` answer `err`): the credential is deleted
+    // and the client pairs again at once, as a first call does, so that the request already waits when the agent tells
+    // the user. Throws `pairing-required`, saying why, or PaperMemory's refusal of the new request.
+    async function pairAgain(lib, { protocol, file, cred, err }) {
+        // unless another call, of this session or another one, already paired again and saved its new credential:
+        // checked holding the lock that saving takes, so that a save cannot come between the check and the delete
+        await withCredentialLock(file, () => {
+            if (readCredential(file)?.clientId === cred.clientId) fs.rmSync(file, { force: true });
+        });
+        const why = noLongerRecognised(err, lib);
+        await credentialFor(lib, protocol, file, why);
+        // allowed within the wait (a test build allows at once): the refused call still did nothing
+        throw pairingRequired(lib, why);
+    }
+
     // Authenticated op: load the credential file, else pair and save it. A credential PaperMemory no longer
-    // recognises (`unauthorized`) is deleted and the client pairs again at once, as a first call does, so that the
-    // request already waits when the agent tells the user: the call answers `pairing-required`, saying why, or
-    // PaperMemory's refusal of the new request. It never runs the op again by itself.
+    // recognises (`unauthorized`) is deleted and the client pairs again at once (pairAgain): the call answers
+    // `pairing-required`, saying why, or PaperMemory's refusal of the new request. It never runs the op again by itself.
     async function callLibrary(lib, op, args, p) {
         const protocol = negotiate(lib);
         const file = credentialFile(lib.libraryId, clientName());
@@ -320,15 +339,30 @@ export async function serve() {
             return await request(lib.libraryId, op, args, auth, { protocol });
         } catch (err) {
             if (err.code !== "unauthorized") throw err;
-            // unless another call, of this session or another one, already paired again and saved its new credential:
-            // checked holding the lock that saving takes, so that a save cannot come between the check and the delete
-            await withCredentialLock(file, () => {
-                if (readCredential(file)?.clientId === cred.clientId) fs.rmSync(file, { force: true });
-            });
-            const why = noLongerRecognised(err, lib);
-            await credentialFor(lib, protocol, file, why);
-            // allowed within the wait (a test build allows at once): this call still did nothing
-            throw pairingRequired(lib, why);
+            return pairAgain(lib, { protocol, file, cred, err });
+        }
+    }
+
+    // Whether this client may use `lib` now (list_libraries' `access`), from one authenticated read, connect's
+    // (`list_tags`), waiting at most ACCESS_CHECK_TIMEOUT_MS: `paired`, with the Library's `paperCount` (a paired
+    // client's only; an older extension gives none), `not-paired` (no credential), `no-longer-recognised` (PaperMemory
+    // refused the credential; `why`, if it says) or `unknown` (no answer in time, or the check failed). It neither
+    // pairs nor deletes anything: `refused` is what pairAgain needs.
+    async function accessOf(lib) {
+        const file = credentialFile(lib.libraryId, clientName());
+        let cred, protocol;
+        try {
+            cred = readCredential(file);
+            if (!cred) return { access: "not-paired" };
+            protocol = negotiate(lib);
+            const auth = { clientId: cred.clientId, secret: cred.secret, sessionId };
+            const opts = { protocol, timeoutMs: ACCESS_CHECK_TIMEOUT_MS };
+            const { paperCount } = await request(lib.libraryId, "list_tags", {}, auth, opts);
+            return { access: "paired", ...(Number.isInteger(paperCount) && { paperCount }) };
+        } catch (err) {
+            if (err.code !== "unauthorized") return { access: "unknown" };
+            const why = whyNotRecognised(err, lib);
+            return { access: "no-longer-recognised", ...(why && { why }), refused: { protocol, file, cred, err } };
         }
     }
 
@@ -464,12 +498,26 @@ export async function serve() {
 
     register(
         "list_libraries",
-        "List the PaperMemory libraries connected now (one per browser profile with Agent access on), with their labels and paper counts. When several are listed, ask the user which one to use and pass it as `library`: you pair with that one on your first call that names it. When exactly one is listed and you are not paired with it, it also asks to pair; it then answers `pairing-required` after the list: follow it.",
+        "List the PaperMemory libraries connected now (one per browser profile with Agent access on), with their labels and `access`, whether you may use each one, checked with it just now: `paired`: you may use it, and `paperCount` is its number of papers; `not-paired`: you are not paired with it; `no-longer-recognised`: it no longer accepts you (`why` says why), so you must pair again; `unknown`: it could not be checked now: call list_libraries again, and if it stays `unknown`, ask the user to check that its browser is open with Agent access on. When several are listed, ask the user which one to use and pass it as `library`: if you may not use it yet, your first call that names it asks to pair. When exactly one is listed and it is `not-paired` or `no-longer-recognised`, list_libraries also asks to pair with it at once; it then answers `pairing-required` after the list: follow it.",
         undefined,
         async () => {
             const libs = await listLibraries();
-            // Several: no pairing request in a library the user may not want this agent in.
-            return withPairing(libs, libs.length === 1 ? await pairingErrors(libs) : []);
+            // One: paired with now if this client has no credential for it, as a first call does. Several: no pairing
+            // request in a library the user may not want this agent in.
+            const errors = libs.length === 1 ? await pairingErrors(libs) : [];
+            const checked = await Promise.all(libs.map(accessOf));
+            // One that no longer recognises this client: it pairs again at once, as any call does. Several: only
+            // reported; the first call naming it pairs again.
+            if (libs.length === 1 && checked[0].refused) {
+                await pairAgain(libs[0], checked[0].refused).catch((err) => {
+                    if (err.pairing) errors.push(err);
+                });
+            }
+            const listed = libs.map((lib, i) => {
+                const { refused, ...access } = checked[i];
+                return { ...lib, ...access };
+            });
+            return withPairing(listed, errors);
         },
     );
     register(

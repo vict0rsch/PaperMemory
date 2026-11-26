@@ -78,7 +78,7 @@ You do this once per Mac, in the Terminal. On this page, `~` means your home fol
 3. Read what it prints. A typical run, with Codex unticked, looks like this:
 
     ```text
-    ┌  papermemory-mcp 0.1.1
+    ┌  papermemory-mcp 0.1.2
     │
     ◇  Register PaperMemory with which agents? (Space toggles, Enter confirms)
     │  Claude Code, Cursor
@@ -222,15 +222,16 @@ It now prints one entry, like this one:
     "libraryId": "3f9a1c2e-7b4d-4e1a-9c3b-2d5e6f7a8b9c",
     "label": "Chrome · 3f9a1c",
     "browser": "Chrome",
-    "paperCount": 412,
     "protocolMin": 1,
     "protocolMax": 1,
-    "recommendedToolsVersion": "0.1.1"
+    "recommendedToolsVersion": "0.1.2"
   }
 ]
 ```
 
 Agents call this a **library**: the Memory of one browser profile where Agent access is on. Its label is the browser's name and the first six characters of its id.
+
+This check shows that the agent tools are installed and that your browser is connected. It says nothing about your Memory, not even how many papers it holds: PaperMemory tells that only to the agents you allow (Step 3).
 
 ### What the status line means
 
@@ -439,6 +440,8 @@ Each browser profile where you turn on Agent access is its own library, with its
 
 When more than one is connected, the agent asks you which one to use, and asks you to allow it only in that one. Answer with the browser, or with the label that `~/.papermemory/bin/papermemory-mcp libraries` shows, such as `Chrome · 3f9a1c` or `Firefox · 7b2e44`. If you only use one, turn Agent access off in the others.
 
+When the agent lists the libraries (its `list_libraries` tool), PaperMemory tells it, for each one, whether you allowed it there (`paired`, with how many papers that Memory holds), not yet (`not-paired`), or no longer (`no-longer-recognised`: you revoked it, or PaperMemory has no record of it). `unknown` means that this browser did not answer in time. Listing asks you nothing: the agent's first call to the library you choose asks you to allow it, if needed.
+
 - **Profiles of the same Chrome or Firefox**: nothing more to install. Turn on Agent access in each profile you want.
 - **A Chrome started with its own data folder** (the `--user-data-dir` option): Chrome looks for the Native host inside that folder. Install with:
 
@@ -456,7 +459,7 @@ The options page lists the agents you allowed under **Agent access → Paired cl
 
 ### Revoking an agent
 
-Click **Revoke**. PaperMemory refuses that agent's requests at once, including the changes it had waiting, and the agent must ask for your OK again. Its next call sends a new pairing request right away (badge, banner, cards), and the agent tells you that PaperMemory no longer recognises it because you revoked its access, and on which day. Its new request says "Paired before, revoked on _the day_". Click **Allow** to let it back in, or **Deny** to keep it out.
+Click **Revoke**. PaperMemory refuses that agent's requests at once, including the changes it had waiting, and the agent must ask for your OK again. Its next call sends a new pairing request right away (badge, banner, cards), and the agent tells you that PaperMemory no longer recognises it because you revoked its access, and on which day. When Agent access is on in several browser profiles, the agent's list of them only shows that this one no longer recognises it: its next call to this one sends the request. Its new request says "Paired before, revoked on _the day_". Click **Allow** to let it back in, or **Deny** to keep it out.
 
 PaperMemory keeps a short record of the agents you revoked (the last 50: their name and when) to say so. Agents never read it.
 
@@ -591,6 +594,7 @@ Agents often repeat PaperMemory's messages in their own words. The word before t
 | `busy: Too many PaperMemory pairing requests are waiting for the user. ...` | Ten pairing requests are waiting for you, or 16 sessions wait for this agent's request. | Allow or deny the requests under **Agent access**, then ask the agent to try again. |
 | `busy: PaperMemory has too many changes waiting: try again later` or `busy: PaperMemory was busy with other changes: try again later` | Agents asked for many changes at once. | Wait a little, then try again. |
 | `timeout: PaperMemory did not answer ... in time` or `timeout: PaperMemory did not finish this change in time` | The browser took too long, for example because it was busy or the Mac was asleep. | Try again. If it keeps happening, check the status in the options page, or restart the browser. |
+| The agent could not check whether it may use a library: its list says `unknown`. | That browser did not answer in time: it was busy, the Mac was asleep, or the browser quit meanwhile. | Check that the browser is open and its status says Connected, then ask the agent to try again. |
 | `timeout-may-complete`, with "PaperMemory did not finish adding this paper in time, but it may still store it later" | Adding the paper took more than 90 seconds. It may still appear. | Ask the agent to search for it before adding it again. |
 | `failed`, with a `code` and "PaperMemory could not add this paper: ..." | PaperMemory did not add the paper. The `code` says why (see [Answer codes](#answer-codes)): for example, the site limited (`rate-limited`) or refused (`refused`) PaperMemory's requests, or PaperMemory could not read its page (`parse-failed`). OpenReview sometimes refuses automated requests and asks for a challenge instead; IEEE Xplore refuses requests for pages that are not open in a tab. | The agent does what the message says. For a refused request, open the paper's page yourself: if PaperMemory saves it, ask the agent to attach it to the project. For `parse-failed`, [open an issue](https://github.com/vict0rsch/PaperMemory/issues) with the paper's URL. |
 | `unsupported-url` | The link is not a paper page on a site PaperMemory supports. For a DOI, the answer gives the page the DOI leads to (`resolvedUrl`), or its `code` is `doi-unresolved`, with "DOI could not be resolved": doi.org does not know the DOI, or could not be reached. | Give the agent the paper's page on a [supported site](features.md#venues). |
@@ -639,6 +643,7 @@ Project tags travel with your Memory. Projects themselves are per computer: an a
 
 - Agent access is off by default. While it is off, nothing can connect.
 - While it is on, the agents you allow can read your whole Memory: titles, authors, notes, tags and BibTeX. They may send what they read to the company that runs their AI model.
+- Agents you have not allowed learn nothing about your Memory, not even how many papers it holds.
 - Agent access uses no server. The connection is a local socket, a file in `~/.papermemory/sock`, that only your user account can open. Web pages cannot reach it.
 - Agents cannot read or change your settings, your Gist token or your backups.
 - You allow each agent once per browser profile, and you can revoke it at any time. To stop everything, turn Agent access off.
