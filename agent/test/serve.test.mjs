@@ -268,6 +268,36 @@ test("get_project uses the first file:// MCP root", async () => {
     await s.close();
 });
 
+// Agents read the tools' names, descriptions and arguments; the update note tells them to update only when the
+// version changes. The surface recorded for the package version: see the agent-access-development skill.
+const SURFACE = path.join(PKG, "test", "fixtures", "tool-surface.json");
+
+test("the tool surface is the one recorded for this version: changing it needs a patch version bump", async () => {
+    const home = tempHome();
+    const [demo] = projectDirs("demo-project");
+    const s = await startServe({ home, cwd: demo });
+    await s.close();
+    // each tool's name, description and input schema, as tools/list serializes them, by name
+    const surface = s.tools
+        .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
+        .sort((a, b) => (a.name < b.name ? -1 : 1));
+    const sha256 = crypto.createHash("sha256").update(JSON.stringify(surface)).digest("hex");
+    const { version } = JSON.parse(fs.readFileSync(path.join(PKG, "package.json"), "utf8"));
+    const recorded = JSON.parse(fs.readFileSync(SURFACE, "utf8"));
+    const record = `${path.relative(PKG, SURFACE)} to ${JSON.stringify({ version, sha256 })}`;
+    assert.ok(
+        recorded.version !== version || recorded.sha256 === sha256,
+        `The MCP tool surface changed (a tool's name, description or arguments) but the agent tools are still ${version}. ` +
+            "Bump the patch version: in agent/, `npm version patch --no-git-tag-version`, and the same HOST_VERSION in " +
+            `host/host.mjs. Then set ${path.relative(PKG, SURFACE)} to the new version and "sha256": "${sha256}".`,
+    );
+    assert.equal(
+        recorded.version,
+        version,
+        `${path.relative(PKG, SURFACE)} records the tool surface of ${recorded.version}, not of the package's ${version}: set ${record}.`,
+    );
+});
+
 test("roots are used when initialize, initialized and tools/list arrive in one chunk", async () => {
     const home = tempHome();
     const [demo, rooted] = projectDirs("demo-project", "rooted");

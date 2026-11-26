@@ -46,7 +46,7 @@ export const PROTOCOL_MAX = 1;
 // the agent tools (papermemory-mcp) version PaperMemory recommends: older tools that
 // share a protocol version keep working, and the user is told an update is available.
 // Raise it only once that version is published on npm
-export const RECOMMENDED_AGENT_TOOLS_VERSION = "0.1.0";
+export const RECOMMENDED_AGENT_TOOLS_VERSION = "0.1.1";
 
 const HOST_NAME = "org.papermemory.agent";
 const KEEPALIVE_ALARM = "pm-agent-keepalive";

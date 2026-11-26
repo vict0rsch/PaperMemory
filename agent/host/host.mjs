@@ -5,7 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-export const HOST_VERSION = "0.1.0";
+export const HOST_VERSION = "0.1.1";
 export const PROTOCOL_MIN = 1;
 export const PROTOCOL_MAX = 1;
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
