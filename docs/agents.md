@@ -78,7 +78,7 @@ You do this once per Mac, in the Terminal. On this page, `~` means your home fol
 3. Read what it prints. A typical run, with Codex unticked, looks like this:
 
     ```text
-    ┌  papermemory-mcp 0.1.0
+    ┌  papermemory-mcp 0.1.1
     │
     ◇  Register PaperMemory with which agents? (Space toggles, Enter confirms)
     │  Claude Code, Cursor
@@ -225,7 +225,7 @@ It now prints one entry, like this one:
     "paperCount": 412,
     "protocolMin": 1,
     "protocolMax": 1,
-    "recommendedToolsVersion": "0.1.0"
+    "recommendedToolsVersion": "0.1.1"
   }
 ]
 ```
