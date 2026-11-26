@@ -1137,6 +1137,56 @@ test("list_libraries with one library that no longer recognises the client, allo
     await s.close();
 });
 
+test("list_libraries with several libraries renames nothing: a legacy raw-name credential file is used where it is", async () => {
+    const home = installedHome();
+    const second = "bbbbbbbb-0000-4000-8000-000000000002";
+    const raw = " Serve\u200b  Test\u0007 ";
+    const named = (name) =>
+        path.join(
+            home, ".papermemory", "clients", safeName(LIB_ID),
+            `${crypto.createHash("sha256").update(name).digest("hex").slice(0, 16)}.json`,
+        );
+    const replies = {
+        pair: () => ({ ok: true, result: { clientId: "client-1", secret: "test-secret-1" } }),
+        list_tags: () => ({ ok: true, result: { tags: [], paperCount: 4 } }),
+    };
+    await fakeLibrary(home, replies);
+    await fakeLibrary(home, replies, { libraryId: second, label: "Chrome · bbbbbb" });
+    fs.mkdirSync(path.dirname(named(raw)), { recursive: true });
+    fs.writeFileSync(named(raw), JSON.stringify({ clientName: raw, clientId: "client-old", secret: "test-secret-old" }) + "\n");
+    const [demo] = projectDirs("demo-project");
+    const s = await startServe({ home, cwd: demo, client: raw });
+    const listed = json(await s.call("list_libraries"));
+    assert.deepEqual(Object.fromEntries(listed.map((l) => [l.libraryId, l.access])), { [LIB_ID]: "paired", [second]: "not-paired" });
+    assert.ok(fs.existsSync(named(raw)), "the legacy file is not renamed by a listing");
+    assert.ok(!fs.existsSync(named("Serve Test")));
+    await s.close();
+});
+
+test("list_libraries with one library that refuses the credential, when pairing again fails for a system reason: the list, then internal, never the system's text", async () => {
+    const home = installedHome();
+    await fakeLibrary(home, {
+        pair: () => ({ ok: true, result: { clientId: "client-2", secret: "test-secret-2" } }),
+        list_tags: () => ({ ok: false, error: { code: "unauthorized", message: "unknown client" } }),
+    });
+    writeCredential(home, "client-1");
+    const dir = path.dirname(credentialPath(home));
+    fs.chmodSync(dir, 0o500); // the lock file cannot be created: EACCES
+    const [demo] = projectDirs("demo-project");
+    const s = await startServe({ home, cwd: demo });
+    try {
+        const r = await s.call("list_libraries");
+        assert.equal(r.isError, true);
+        assert.deepEqual(JSON.parse(r.content[0].text).map((l) => [l.libraryId, l.access]), [[LIB_ID, "no-longer-recognised"]]);
+        assert.equal(r.content.length, 2);
+        assert.match(r.content[1].text, /^internal: /);
+        assert.doesNotMatch(r.content[1].text, /EACCES|permission/i);
+    } finally {
+        fs.chmodSync(dir, 0o700);
+    }
+    await s.close({ stderr: /^papermemory-mcp: Error: EACCES/ }); // the raw error goes to stderr only
+});
+
 test("list_libraries: a library that does not answer the check in time is unknown; with one, nothing is paired or deleted", async () => {
     const home = installedHome();
     const seen = await fakeLibrary(home, { pair: () => held().promise, list_tags: () => held().promise });

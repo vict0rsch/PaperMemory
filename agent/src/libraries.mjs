@@ -131,6 +131,8 @@ export async function listLibraries(hooks = {}) {
             const h = await requestOnSocket(sockPath, "hello", {}, null, {
                 timeoutMs: PROBE_TIMEOUT_MS,
             });
+            // a socket that is not the canonical one of the id it announces (the one requests use) is not this Library's
+            if (socketPathFor(os.homedir(), h.libraryId) !== sockPath) return null;
             // not the `paperCount` an older extension announces: only a paired client gets it (list_libraries)
             return {
                 libraryId: h.libraryId,
