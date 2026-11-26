@@ -338,5 +338,8 @@ export const setupAgentAccess = async () => {
         if (area === "local" && changes.agentClients) {
             showClients(changes.agentClients.newValue);
         }
+        // a revoked client pairs again at once: its request can be listed before its
+        // revoke record is written, which then says when it was revoked
+        if (area === "local" && changes.agentRevokes) refreshPairingRequests();
     });
 };

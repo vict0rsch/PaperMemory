@@ -123,7 +123,8 @@ graph TB
   listener is fine) for the welcome page's shortcut test — the background ignores it; (4)
   the background tells open extension pages that the pairing requests changed
   (`agent-pairing-changed`: the options page and the popup ask for the list again,
-  `agent-pairing-requests`), and asks an open options page to show Agent access when the
+  `agent-pairing-requests`; the options page also when the revoke records, `agentRevokes`,
+  change), and asks an open options page to show Agent access when the
   pairing notification is clicked (`agent-pairing-show`, answered with its tab); pages act
   on these only from a sender without a tab, never a content script's. The router is
   the single `chrome.runtime.onMessage` listener in `background.js` (a `type`-keyed
@@ -155,8 +156,11 @@ port → `agentAccess.js` in the background → operation handlers.
   or `connect`, `get_project` and `list_libraries` included (`list_libraries` only when
   exactly one Library is connected): the call answers `pairing-required`
   after ~2 s while the `pair` request stays open, with no time limit, until the user decides
-  or the process exits with its stdin, and later calls wait for it; a credential the Library
-  refuses (`unauthorized`) is deleted and the client pairs again at once, the call answering
+  or the process exits with its stdin, and later calls wait for it; `get_project` checks the
+  credential with an authenticated read, also without a Project; a credential the Library
+  refuses (`unauthorized`) is deleted (only while its file still holds it, checked under a
+  lock file next to it that saving a credential takes too, so that one another session saved
+  meanwhile is kept) and the client pairs again at once, the call answering
   `pairing-required` that starts with why, worded from the answer's `why` code and
   `revokedAt` (never running the call again), or the Library's refusal; when the Library
   recommends newer agent tools, its first answer of `connect` or `get_project` that is not

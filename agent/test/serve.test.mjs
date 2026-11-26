@@ -360,6 +360,7 @@ test("pairs on first use, saves the credential, sends auth; unauthorized deletes
     const seen = await fakeLibrary(home, {
         pair: () => ok({ clientId: "client-1", secret }),
         get_project_info: () => ok(stored),
+        list_tags: () => ok([]), // get_project's authenticated read without a Project
         search_papers: (req) =>
             req.auth.secret === secret
                 ? ok({ total: 0, papers: [] })
@@ -741,6 +742,92 @@ test("calls refused together pair again once: a later refusal never deletes the 
     await s.close();
 });
 
+// The lock next to the credential file, which a session holds to save its credential or delete a refused one; here
+// another session's, held by this test.
+const lockPath = (home) => `${credentialPath(home)}.lock`;
+const holdLock = (home) => {
+    fs.mkdirSync(path.dirname(lockPath(home)), { recursive: true });
+    fs.writeFileSync(lockPath(home), "");
+};
+const savedClientId = (home) => JSON.parse(fs.readFileSync(credentialPath(home), "utf8")).clientId;
+
+test("a refused credential is deleted holding the lock that saving takes: one another session saved meanwhile is kept", async () => {
+    const home = installedHome();
+    const ok = (result) => ({ ok: true, result });
+    const seen = await fakeLibrary(home, {
+        pair: () => held().promise,
+        search_papers: (req) =>
+            req.auth.clientId === "client-2"
+                ? ok({ total: 0, papers: [] })
+                : { ok: false, error: { code: "unauthorized", message: "unknown client", why: "unknown" } },
+    });
+    const save = (clientId) =>
+        fs.writeFileSync(credentialPath(home), JSON.stringify({ clientName: CLIENT, clientId, secret: `test-secret-${clientId}` }));
+    fs.mkdirSync(path.dirname(credentialPath(home)), { recursive: true });
+    save("client-1"); // paired as client-1, which PaperMemory then stopped recognising
+    const [demo] = projectDirs("demo-project");
+    const s = await startServe({ home, cwd: demo });
+
+    // Another session (this test) paired again: holding the lock, it saves client-2 while this session's refused
+    // call waits for the lock to delete client-1.
+    holdLock(home);
+    const refused = s.call("search_papers", { query: "x" });
+    await until(() => seen.some((r) => r.op === "search_papers"));
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(savedClientId(home), "client-1", "nothing is deleted while another session holds the lock");
+    save("client-2");
+    fs.rmSync(lockPath(home));
+
+    // checked again holding the lock: client-2 is kept, and used, with no new pairing request
+    assert.equal((await refused).content[0].text, NO_LONGER(NO_RECORD));
+    assert.equal(savedClientId(home), "client-2");
+    json(await s.call("search_papers", { query: "y" }));
+    assert.equal(seen.at(-1).auth.clientId, "client-2");
+    assert.equal(seen.filter((r) => r.op === "pair").length, 0);
+    assert.ok(!fs.existsSync(lockPath(home)));
+    await s.close();
+});
+
+test("a new credential is saved holding the lock, not while another session holds it; a stale lock is taken over", async () => {
+    const home = installedHome();
+    const ok = (result) => ({ ok: true, result });
+    const decision = held();
+    let refused = null; // the client PaperMemory no longer recognises
+    const seen = await fakeLibrary(home, {
+        // the first pairing request waits for the user, the next one is allowed at once
+        pair: () => (pairs().length === 1 ? decision.promise : ok({ clientId: "client-2", secret: "test-secret-2" })),
+        search_papers: (req) =>
+            req.auth.clientId === refused
+                ? { ok: false, error: { code: "unauthorized", message: "unknown client", why: "unknown" } }
+                : ok({ total: 0, papers: [] }),
+    });
+    const pairs = () => seen.filter((r) => r.op === "pair");
+    const [demo] = projectDirs("demo-project");
+    const s = await startServe({ home, cwd: demo });
+    assert.equal((await s.call("search_papers", { query: "x" })).content[0].text, PAIRING_REQUIRED);
+
+    // the user allows while another session holds the lock: the credential is saved once that session releases it
+    holdLock(home);
+    decision.answer(ok({ clientId: "client-1", secret: "test-secret-1" }));
+    await until(() => pairs()[0].closed);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(!fs.existsSync(credentialPath(home)), "not saved while another session holds the lock");
+    fs.rmSync(lockPath(home));
+    await until(() => fs.existsSync(credentialPath(home)));
+    assert.equal(savedClientId(home), "client-1");
+
+    // a lock left by a session that ended while holding it is taken over once stale: the refused credential is
+    // deleted, and the new one saved
+    holdLock(home);
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(lockPath(home), old, old);
+    refused = "client-1";
+    assert.equal((await s.call("search_papers", { query: "y" })).content[0].text, NO_LONGER(NO_RECORD));
+    assert.equal(savedClientId(home), "client-2");
+    assert.ok(!fs.existsSync(lockPath(home)));
+    await s.close();
+});
+
 test("get_project tells, after its answer, that PaperMemory no longer recognises the client", async () => {
     const home = installedHome();
     const ok = (result) => ({ ok: true, result });
@@ -761,6 +848,41 @@ test("get_project tells, after its answer, that PaperMemory no longer recognises
     assert.deepEqual(r.content.slice(1), [{ type: "text", text: NO_LONGER(NO_RECORD) }]);
     assert.equal(seen.filter((x) => x.op === "pair").length, 2);
     await s.close();
+});
+
+test("without a Project, get_project checks the credential too: PaperMemory no longer recognising the client is told", async () => {
+    const revokedAt = "2026-03-04T12:00:00.000Z";
+    for (const noProject of ["home folder", "set_project none"]) {
+        const home = installedHome();
+        let revoked = false;
+        const seen = await fakeLibrary(home, {
+            pair: () => held().promise,
+            list_tags: () =>
+                revoked
+                    ? { ok: false, error: { code: "unauthorized", message: "unknown client", why: "revoked", revokedAt } }
+                    : { ok: true, result: [] },
+        });
+        fs.mkdirSync(path.dirname(credentialPath(home)), { recursive: true });
+        fs.writeFileSync(credentialPath(home), JSON.stringify({ clientName: CLIENT, clientId: "client-1", secret: "test-secret-1" }));
+        const s = await startServe({ home, cwd: noProject === "home folder" ? home : projectDirs("demo-project")[0] });
+        const call = () => (noProject === "home folder" ? s.call("get_project") : s.call("set_project", { none: true }));
+
+        // a credential PaperMemory accepts: the usual answer, after an authenticated read
+        const clean = await call();
+        assert.equal(json(clean).project, null, noProject);
+        assert.equal(clean.content.length, 1);
+        assert.equal(seen.at(-1).op, "list_tags");
+
+        // revoked: told after the answer; the credential is deleted and the new pairing request waits for the user
+        revoked = true;
+        const r = await call();
+        assert.equal(r.isError, true, noProject);
+        assert.equal(JSON.parse(r.content[0].text).project, null);
+        assert.deepEqual(r.content.slice(1), [{ type: "text", text: NO_LONGER(REVOKED_ON(localDay(revokedAt))) }]);
+        assert.ok(!fs.existsSync(credentialPath(home)));
+        assert.equal(seen.filter((x) => x.op === "pair").length, 1);
+        await s.close();
+    }
 });
 
 test("Agent access turned off (`disabled`) keeps the credential; only `unauthorized` deletes it", async () => {
