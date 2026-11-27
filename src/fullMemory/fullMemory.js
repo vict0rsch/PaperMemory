@@ -415,7 +415,7 @@ const agentHTML = (paper) => {
         .join("");
     const review = releasedAt
         ? ""
-        : `<button type="button" class="pm-quiet" data-act="review" data-tip="The agent can no longer delete it">${icon("check")}Mark as reviewed</button>`;
+        : `<button type="button" class="pm-quiet" data-act="review" data-tip="Agents can no longer delete it, unless you let them in Agent access">${icon("check")}Mark as reviewed</button>`;
     return /*html*/ `
         <div class="m-d-h"><h3 class="pm-section-title">Agent</h3>${review}</div>
         <dl class="m-info">${rows}</dl>`;

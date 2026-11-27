@@ -121,16 +121,20 @@ The `proj-<slug>` tag PaperMemory adds to every paper added to or attached to a 
 _Avoid_: project label, folder tag
 
 **Attach**:
-Adding an existing paper to a **Project** (its **Project tag** and membership) without making it an **Own addition**. An agent's add of a paper already in the **Library** is an Attach too, with its tags and the **Review tag**, and counts a visit; the paper keeps its id, metadata and note.
+Adding an existing paper to a **Project** (its **Project tag** and membership) without making it an **Own addition** or a **Project addition**. An agent's add of a paper already in the **Library** is an Attach too, with its tags and the **Review tag**, and counts a visit; the paper keeps its id, metadata and note.
 _Avoid_: add, link, import
 
 **Provenance**:
-The record stored on a paper an agent added: which **Paired client**, hashes of its **Agent session** and **Project key**, the **Project label**, when, and the agent's stated reason. Once the user has **Reviewed** the paper it is released: it keeps the client's name, the **Project label**, when and why, with the time of the release, and drops the client id and hashes. The reason is also visible in the paper's note, as the line `Added by <client>: <reason>` appended when the add stored it.
+The record stored on a paper an agent added: which **Paired client**, hashes of its **Agent session** and **Project key**, the **Project label**, when, and the agent's stated reason. Once the user has **Reviewed** the paper it is released: it keeps the client's name, the **Project label** and the hash of the **Project key**, when and why, with the time of the release, and drops the client id and the **Agent session**'s hash. The reason is also visible in the paper's note, as the line `Added by <client>: <reason>` appended when the add stored it.
 _Avoid_: origin, source (a **Source** is a publisher), audit log
 
 **Own addition**:
-A paper the current **Paired client** added in the current **Project**, in any **Agent session** (or, without a Project, in the current **Agent session**); the only papers an agent may delete. It stops being one once the user has **Reviewed** it, which releases its **Provenance**.
+A paper the current **Paired client** added in the current **Project**, in any **Agent session** (or, without a Project, in the current **Agent session**); the only papers an agent may delete, unless the user lets its client delete **Project additions**. It stops being one once the user has **Reviewed** it, which releases its **Provenance**.
 _Avoid_: agent paper, my paper
+
+**Project addition**:
+A paper an agent (any **Paired client**, in any **Agent session**) added in a **Project**, **Reviewed** or not. A **Paired client** the user lets, with its switch on the **options page** (off by default), may delete the Project additions of the **Project** it works in. An **Attach** never makes a paper one; a paper merged with another stored record of it, or **Reviewed** before its **Provenance** kept the hash of its **Project key**, is not one either.
+_Avoid_: project paper (any paper of the Project, attached ones included), agent paper
 
 **Reviewed**:
 A paper an agent added that the user has edited (its note, tags, favourite or fields) or marked reviewed in the **full-page Memory**, which releases its **Provenance** for good. Opening the paper, its published version replacing the preprint, or accepting that version's venue does not review it.
@@ -141,7 +145,7 @@ The `review` tag PaperMemory forces onto every paper an agent adds, marking it a
 _Avoid_: inbox, unread, pending
 
 **Deletion flag**:
-The `to-delete` tag plus a reason appended to the note, which an agent applies instead of deleting a paper that is not its **Own addition**.
+The `to-delete` tag plus a reason appended to the note, which an agent applies instead of deleting a paper it may not delete: neither its **Own addition** nor a **Project addition** its client may delete.
 _Avoid_: delete request, trash
 
 ## Relationships
@@ -156,7 +160,7 @@ _Avoid_: delete request, trash
 - An **Agent session** belongs to exactly one **Paired client**; revoking the client ends all its sessions.
 - A revoked client's next call to that **Library** sends a new **Pairing request** at once (listing several connected **Libraries** only tells it); with a **Revoke record**, its agent is told that the user revoked it, and when.
 - Only a **Paired client** learns anything about what a **Library** holds, its number of papers included.
-- A **Project** is shared by every **Paired client** working in the same **Project folder** (same **Project tag**), but **Own additions** stay per client: another client in the same Project can only put a **Deletion flag**.
+- A **Project** is shared by every **Paired client** working in the same **Project folder** (same **Project tag**), but **Own additions** stay per client: another client in the same Project can only put a **Deletion flag**, unless the user lets that client delete the Project's **Project additions**.
 
 ## Example dialogue
 
@@ -164,7 +168,7 @@ _Avoid_: delete request, trash
 > **Maintainer:** "A timeout only tells you the **Completion meta** never appeared, i.e. processing never finished, so in the default configuration the paper wasn't **Store**d. It could have failed to **Detect** or **Parse**. Here it failed only in `pdf;abs` **Parsing order**, so `parse` derived a bad **Abstract URL** from the **PDF URL**."
 
 > **Dev:** "Claude Code added a wrong paper yesterday. Can Codex delete it today?"
-> **Maintainer:** "No. It is Claude Code's **Own addition** in that **Project**, so a new Claude Code session in the same **Project folder** may delete it, but Codex, even in the same folder, can only put a **Deletion flag** on it."
+> **Maintainer:** "No. It is Claude Code's **Own addition** in that **Project**, so a new Claude Code session in the same **Project folder** may delete it, but Codex, even in the same folder, can only put a **Deletion flag** on it, unless the user lets Codex delete that Project's **Project additions**."
 
 ## Flagged ambiguities
 
@@ -172,8 +176,9 @@ _Avoid_: delete request, trash
 - "parse or detect" was used as if interchangeable — resolved: **Detect**, **Parse**, and **Store** are distinct pipeline stages, and a storage-test timeout does not pinpoint which one failed.
 - "library" and "Memory" were both used for the stored papers — resolved: use **Memory** in the UI, user docs and everywhere a person is addressed; use **Library** only for the agent-facing endpoint, one browser profile's Memory addressed through its `libraryId` (`list_libraries`, the MCP server, the Native host, agent docs and code).
 - "session" was used both for an agent conversation and for an **MCP server** process — resolved: an **Agent session** is one **MCP server** process; continuity across sessions comes from the **Project**, not from session names.
-- "delete its own additions" — resolved: papers the same **Paired client** added in the same **Project** (any session), or in the same **Agent session** when there is no Project, and that the user has not **Reviewed** since; anything else gets a **Deletion flag**.
+- "delete its own additions" — resolved: papers the same **Paired client** added in the same **Project** (any session), or in the same **Agent session** when there is no Project, and that the user has not **Reviewed** since; anything else gets a **Deletion flag**, except the **Project additions** of its **Project** for a client the user lets delete them.
 - "project" was used both for the folder identity and for its display name — resolved: the **Project key** identifies it and only the **MCP server** knows it; the **Project label** is the editable display name.
 - "workspace", "repo" and "project root" were used for where an agent works — resolved: that is the **Project folder**; "repository" keeps its plain git meaning.
 - "not reviewed yet" could mean "has the **Review tag**" — resolved: the **full-page Memory**'s _Not reviewed yet_ filter lists the papers an agent added whose **Provenance** is not released (not **Reviewed** yet), whatever their tags; the **Review tag** is a tag like any other, and removing it is an edit.
 - "reviewed" was taken to include opening a paper — resolved: only an edit or _Mark as reviewed_ makes a paper **Reviewed**; a visit, or the paper's published version replacing its preprint, leaves it an **Own addition**.
+- "the project's papers" could mean every paper with the **Project tag** — resolved: a client the user lets may delete only the **Project additions** of its **Project**; an **Attach** never makes a paper one, since any paper of the **Memory** can be attached: attaching then deleting would let an agent empty the Memory.

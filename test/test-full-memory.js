@@ -803,6 +803,7 @@ describe("Test PaperMemory fullMemory page", function () {
         expect(papers[CG].provenance).toEqual({
             clientName: AGENT.clientName,
             projectLabel: AGENT.projectLabel,
+            projectHash: AGENT.projectHash,
             addedAt: AGENT.addedAt,
             reason: AGENT.reason,
             releasedAt: expect.any(String),
@@ -1036,6 +1037,7 @@ describe("Test PaperMemory fullMemory page", function () {
         expect(papers[CG].provenance).toEqual({
             clientName: AGENT.clientName,
             projectLabel: AGENT.projectLabel,
+            projectHash: AGENT.projectHash,
             addedAt: AGENT.addedAt,
             reason: AGENT.reason,
             releasedAt: expect.any(String),

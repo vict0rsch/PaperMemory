@@ -610,12 +610,12 @@ export async function serve() {
     });
     opTool(
         "flag_for_deletion",
-        `Ask the user to delete a paper: adds the \`to-delete\` tag and appends your reason to its note. Use it for any paper you may not delete: one you did not add in this project, or one the user has edited or marked reviewed since. ${DATA_RULE}`,
+        `Ask the user to delete a paper: adds the \`to-delete\` tag and appends your reason to its note. Use it for any paper you may not delete (see delete_paper), such as one the user added. ${DATA_RULE}`,
         { id, reason: z.string().describe("Why the paper should be deleted (1–500 characters).") },
     );
     opTool(
         "delete_paper",
-        "Delete a paper you added in this project (in any session; without a project, only in this session) that the user has not edited or marked reviewed since. Delete only such papers; for any other paper use flag_for_deletion (PaperMemory answers `not-own-addition`).",
+        "Delete a paper you added in this project (in any session; without a project, only in this session) that the user has not edited or marked reviewed since, or, if the user allowed it for you in PaperMemory's options, any paper an agent added in this project, reviewed or not. Delete only such papers; for any other paper, such as one the user added, use flag_for_deletion (PaperMemory answers `not-own-addition`).",
         { id },
     );
 

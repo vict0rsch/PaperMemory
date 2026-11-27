@@ -493,6 +493,26 @@ async function clickRevoke(page, clientName) {
     assert.ok(clicked, `no Paired client row for ${clientName}`);
 }
 
+/** Turn on a Paired client's switch in the options page (it may delete papers agents added to its projects), and
+ * confirm the warning it opens. */
+async function turnOnDeletion(page, clientName) {
+    const switchOn = () =>
+        page.evaluate((name) => {
+            const rows = [...document.querySelectorAll("#agent-clients-list > div")];
+            const row = rows.find((r) => r.querySelector("bdi")?.textContent === name);
+            return row ? row.querySelector("input.pm-toggle").checked : null;
+        }, clientName);
+    await waitFor(`${clientName}'s switch, off`, async () => (await switchOn()) === false, 10_000);
+    await page.evaluate((name) => {
+        const rows = [...document.querySelectorAll("#agent-clients-list > div")];
+        rows.find((r) => r.querySelector("bdi")?.textContent === name).querySelector("input.pm-toggle").click();
+    }, clientName);
+    await waitFor("the warning", () => page.evaluate(() => document.getElementById("o-dialog").open), 5_000);
+    await page.evaluate(() => document.querySelector('#o-dialog-foot button[value="ok"]').click());
+    // the background has written it: the list shows it on
+    await waitFor(`${clientName}'s switch, on`, switchOn, 10_000);
+}
+
 // --------------------
 // -----  Checks  -----
 // --------------------
@@ -720,6 +740,38 @@ export async function runSuite(driver) {
             assert.deepEqual(ok(await again.call("delete_paper", { id: arxiv.id })), { deleted: true });
             assert.equal(errorCode(await s1.call("get_paper", { id: arxiv.id })), "not-found");
         });
+
+        await check(
+            "switch on (options page, confirmed): another client deletes a paper an agent added in its project, reviewed; never the user's paper attached to it, nor from another folder",
+            async () => {
+                assert.ok(openreview && userPaper, "the papers of the earlier checks are missing");
+                const off =
+                    "not-own-addition: You did not add this paper in this project, or the user reviewed it: use flag_for_deletion";
+                const on = "not-own-addition: You can delete only papers agents added in this project: use flag_for_deletion";
+                const page = await openOptions(driver.browser, driver.optionsUrl);
+                try {
+                    // the user's Mark as reviewed (full-page Memory)
+                    const review = await page.evaluate(
+                        (id) => PMDebug.memoryQueue.memoryOp({ op: "release", id }),
+                        openreview.id,
+                    );
+                    assert.equal(review.result?.changed, true, JSON.stringify(review));
+                    const other = await serve(alpha, "e2e-other");
+                    // reviewed: no longer its client's to delete; another client's switch is off
+                    assert.equal((await s1.call("delete_paper", { id: openreview.id })).text, off);
+                    assert.equal((await other.call("delete_paper", { id: openreview.id })).text, off);
+                    await turnOnDeletion(page, "e2e-other");
+                    assert.equal((await other.call("delete_paper", { id: userPaper.id })).text, on);
+                    const otherElsewhere = await serve(beta, "e2e-other");
+                    assert.equal((await otherElsewhere.call("delete_paper", { id: openreview.id })).text, on);
+                    assert.deepEqual(ok(await other.call("delete_paper", { id: openreview.id })), { deleted: true });
+                    assert.equal(errorCode(await s1.call("get_paper", { id: openreview.id })), "not-found");
+                    ok(await s1.call("get_paper", { id: userPaper.id })); // the user's paper stays
+                } finally {
+                    await page.close();
+                }
+            },
+        );
 
         await check("wrong secret → pairing-required, no record of it; paired again at once", async () => {
             const s = await serve(alpha, "e2e-wrong-secret");

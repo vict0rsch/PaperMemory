@@ -695,6 +695,14 @@ a.pm-btn:hover {
 .o-agent .pm-row-label bdi {
     overflow: hidden;
 }
+/* a Paired client: its row, then its switch, with no line between them */
+.o-agent-client + .o-agent-client {
+    border-top: 1px solid var(--pm-border);
+}
+#agent-clients-list .o-agent-permission {
+    border-top: 0;
+    padding-top: 0;
+}
 /* the red dot of Agent access in the nav while a pairing request waits */
 .o-nav .pm-dot {
     flex: none;

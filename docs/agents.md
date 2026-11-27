@@ -78,7 +78,7 @@ You do this once per Mac, in the Terminal. On this page, `~` means your home fol
 3. Read what it prints. A typical run, with Codex unticked, looks like this:
 
     ```text
-    ┌  papermemory-mcp 0.1.3
+    ┌  papermemory-mcp 0.1.4
     │
     ◇  Register PaperMemory with which agents? (Space toggles, Enter confirms)
     │  Claude Code, Cursor
@@ -224,7 +224,7 @@ It now prints one entry, like this one:
     "browser": "Chrome",
     "protocolMin": 1,
     "protocolMax": 1,
-    "recommendedToolsVersion": "0.1.3"
+    "recommendedToolsVersion": "0.1.4"
   }
 ]
 ```
@@ -373,13 +373,13 @@ Agents can:
 - attach papers from your Memory to the current project;
 - add tags, except tags containing `proj-`, which is reserved for project tags;
 - append text to a note (they never replace or erase a note);
-- flag papers for deletion, and delete some papers they added (see below).
+- flag papers for deletion, and delete some papers agents added (see below).
 
 Agents cannot remove tags, change a paper's details, mark a paper reviewed, or read your settings, your Gist token or your backups.
 
 ### Deleting papers
 
-An agent can delete a paper only if all of these are true:
+By default, an agent can delete a paper only if all of these are true:
 
 - **it added the paper itself**: another agent's papers and yours are off limits;
 - **in the same project**, in any session (without a project: in the same session only);
@@ -387,7 +387,24 @@ An agent can delete a paper only if all of these are true:
 
 For any other paper, the agent puts a **deletion flag**: the `to-delete` tag, and its reason at the end of the note, after `[to-delete]`. You decide. To see flagged papers, type `t:to-delete` in the Memory's search field and press ++tab++.
 
-This way, an agent can clean up its own mistakes, but it cannot remove a paper you have reviewed, or one another agent added.
+This way, an agent can clean up its own mistakes, but it cannot remove a paper you have reviewed, or one another agent added, unless you let it (see [Letting an agent delete more](#letting-an-agent-delete-more)).
+
+### Letting an agent delete more
+
+To let an agent clean up its projects' papers itself, turn on **Can delete papers agents added to its projects, even ones you've reviewed** under its name in **Agent access → Paired clients**. PaperMemory asks you to confirm first. In each project it works in, the agent can then also delete any paper that an agent, itself or another one, added in that project, even one you edited or marked reviewed.
+
+It still cannot delete, and only flags:
+
+- **the papers you added**, even those an agent attached to the project: attaching only gives a paper the project's tag;
+- **the papers agents added in another project**, or without a project; and while the agent itself works without a project, the switch changes nothing;
+- **a paper merged with another copy of it** in your Memory, such as a preprint and its published version saved as two papers: one of them may be yours;
+- **a paper you reviewed before this switch existed**: PaperMemory did not keep, then, which project an agent added it in.
+
+Turn the switch off at any time: it takes effect at once, without a confirmation. Each agent has its own switch. It is off when you allow an agent, also when you allow again an agent you revoked.
+
+!!! warning "Turn it on with care"
+
+    A mistaken agent, or one tricked by a web page it read, could delete these papers without asking you. Deleted papers can only be recovered from a backup.
 
 ## Projects
 
@@ -436,7 +453,7 @@ Without a project, papers get no project tag, the agent cannot attach, list or e
 
 ### Several agents in the same folder
 
-Agents working in the same folder share the project and its tag. Each agent can only delete the papers it added itself. For the others' papers, it can only put a deletion flag.
+Agents working in the same folder share the project and its tag. Each agent can only delete the papers it added itself. For the others' papers, it can only put a deletion flag, unless you let it delete them (see [Letting an agent delete more](#letting-an-agent-delete-more)).
 
 ## Several browsers or profiles
 
@@ -460,6 +477,8 @@ When the agent lists the libraries (its `list_libraries` tool), PaperMemory tell
 ### Paired clients
 
 The options page lists the agents you allowed under **Agent access → Paired clients**, each with the date it was paired ("Paired on …") and a **Revoke** button: "A revoked agent must ask for your OK again before it can use your Memory." With none, it says "No paired clients yet."
+
+Under each agent, the switch **Can delete papers agents added to its projects, even ones you've reviewed** is off by default (see [Letting an agent delete more](#letting-an-agent-delete-more)). Turning it on asks you to confirm: "_the agent's name_ will be able to delete papers agents added to its projects, including ones you've reviewed and edited." Click **Turn on**, or **Cancel** to keep it off.
 
 ### Revoking an agent
 
@@ -602,7 +621,8 @@ Agents often repeat PaperMemory's messages in their own words. The word before t
 | `timeout-may-complete`, with "PaperMemory did not finish adding this paper in time, but it may still store it later" | Adding the paper took more than 90 seconds. It may still appear. | Ask the agent to search for it before adding it again. |
 | `failed`, with a `code` and "PaperMemory could not add this paper: ..." | PaperMemory did not add the paper. The `code` says why (see [Answer codes](#answer-codes)): for example, the site limited (`rate-limited`) or refused (`refused`) PaperMemory's requests, or PaperMemory could not read its page (`parse-failed`). OpenReview sometimes refuses automated requests and asks for a challenge instead; IEEE Xplore refuses requests for pages that are not open in a tab. | The agent does what the message says. For a refused request, open the paper's page yourself: if PaperMemory saves it, ask the agent to attach it to the project. For `parse-failed`, [open an issue](https://github.com/vict0rsch/PaperMemory/issues) with the paper's URL. |
 | `unsupported-url` | The link is not a paper page on a site PaperMemory supports. For a DOI, the answer gives the page the DOI leads to (`resolvedUrl`), or its `code` is `doi-unresolved`, with "DOI could not be resolved": doi.org does not know the DOI, or could not be reached. | Give the agent the paper's page on a [supported site](features.md#venues). |
-| `not-own-addition: You did not add this paper in this project: use flag_for_deletion` | The agent may not delete this paper (see [Deleting papers](#deleting-papers)). | Nothing: the agent flags it, and you delete it yourself. |
+| `not-own-addition: You did not add this paper in this project, or the user reviewed it: use flag_for_deletion` | The agent may not delete this paper (see [Deleting papers](#deleting-papers)). | Nothing: the agent flags it, and you delete it yourself. |
+| `not-own-addition: You can delete only papers agents added in this project: use flag_for_deletion` | You let this agent delete the papers agents added to its projects, and this paper is not one of them, for example a paper you added (see [Letting an agent delete more](#letting-an-agent-delete-more)). | Nothing: the agent flags it, and you delete it yourself. |
 | `no-project: This session has no Project: see get_project` | The agent works without a project (see [Folders without a project](#folders-without-a-project)). | Start the agent from your project folder. |
 | `not-found: No paper has this id` | The paper is no longer in your Memory, or the agent used a wrong id. | Ask the agent to search again. |
 | `bad-args: ...` | The agent sent something PaperMemory refuses, such as a tag containing `proj-`, or a text that is too long. The message names the argument and the rule. | The agent usually fixes it by itself. |
@@ -655,6 +675,6 @@ Project tags travel with your Memory. Projects themselves are per computer: an a
 ??? note "What Agent access does not protect against"
 
     - A harmful program that runs under your user account can read the agents' keys and the salt in `~/.papermemory`, and PaperMemory's data in your browser's files.
-    - All supported agents can run commands on your Mac. An agent tricked by text it read could use them to get around PaperMemory's limits. In the worst case, it deletes papers that agents added. It can never delete papers you added, edited or marked reviewed: those, it can only flag.
+    - All supported agents can run commands on your Mac. An agent tricked by text it read could use them to get around PaperMemory's limits. In the worst case, it deletes papers that agents added and you have not reviewed. If you let an agent delete the papers agents added to its projects, it can also delete those you reviewed or edited, in every project. It can never delete papers you added: those, it can only flag.
 
 See also the [Privacy Policy](privacy-policy.md).

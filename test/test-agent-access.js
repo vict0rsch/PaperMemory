@@ -1552,6 +1552,178 @@ describe("Agent access background", () => {
             expect(storage.agentRevokes.at(-1).clientName).toBe("Bulk 50");
         });
 
+        // deleting papers: a client's switch in the options page lets it delete the papers
+        // agents added in its Project (Project additions), reviewed or not
+        const OFF_REFUSED =
+            "You did not add this paper in this project, or the user reviewed it: use flag_for_deletion";
+        const ON_REFUSED =
+            "You can delete only papers agents added in this project: use flag_for_deletion";
+        // a Paired client working in the Project
+        const pairClient = async (clientId, fields = {}) => {
+            const clientAuth = { ...projectAuth, clientId };
+            storage.agentClients[clientId] = {
+                clientName: "Codex",
+                secretHash: await sha256Hex(clientAuth.secret),
+                pairedAt: "2026-01-01T00:00:00.000Z",
+                lastSeenAt: "2026-01-01T00:00:00.000Z",
+                ...fields,
+            };
+            return clientAuth;
+        };
+        // a paper an agent added (in its Project, if it has one), that the user then marked
+        // reviewed if `reviewed`
+        const addedBy = async (by, id, { reviewed = false } = {}) => {
+            const provenance = await makeProvenance(by, {
+                clientName: "Codex",
+                projectLabel: "Demo",
+                reason: "Why",
+            });
+            const projectHashes = by.projectKey ? [await sha256Hex(by.projectKey)] : [];
+            storage.papers = {
+                ...storage.papers,
+                [id]: { ...makePaper(id), provenance, projectHashes },
+            };
+            if (reviewed) {
+                const review = await runMemoryOpFromMessage({ op: "release", id });
+                expect(review.result.changed).toBe(true);
+            }
+        };
+        // the user's choice with a client's switch, from an options page in a tab
+        const setSwitch = (clientId, enabled, sender = optionsPage) =>
+            toBackground(
+                { type: "agent-delete-project-additions", clientId, enabled },
+                sender,
+            );
+
+        it("with its switch off (the default), a client deletes neither a paper it added that the user reviewed, nor another agent's: not-own-addition says why", async () => {
+            const adder = await pairClient("client-adder");
+            const other = await pairClient("client-other");
+            const reviewed = "Arxiv-2101.00010";
+            const others = "Arxiv-2101.00011";
+            await addedBy(adder, reviewed, { reviewed: true });
+            await addedBy(adder, others);
+            const refused = { code: "not-own-addition", message: OFF_REFUSED };
+            const asAdder = await request(70, "delete_paper", { id: reviewed }, adder);
+            expect(asAdder.error).toEqual(refused);
+            const asOther = await request(70, "delete_paper", { id: others }, other);
+            expect(asOther.error).toEqual(refused);
+            expect(storage.papers).toHaveProperty([reviewed]);
+            expect(storage.papers).toHaveProperty([others]);
+            // the review keeps which Project an agent added it in, never which client
+            const { provenance } = storage.papers[reviewed];
+            expect(provenance).toMatchObject({
+                projectHash: await sha256Hex(projectKey),
+                releasedAt: expect.any(String),
+            });
+            expect(provenance).not.toHaveProperty("clientId");
+            expect(provenance).not.toHaveProperty("sessionHash");
+        });
+
+        it("with its switch on, a client deletes the papers agents added in its Project, reviewed or not; never the user's paper attached to it, one added elsewhere or without a Project, or one reviewed before the Project was kept; without a Project, it widens nothing", async () => {
+            const adder = await pairClient("client-adder-2");
+            const wide = await pairClient("client-wide");
+            expect(await setSwitch("client-wide", true)).toBe(true);
+            expect(storage.agentClients["client-wide"].deleteProjectAdditions).toBe(
+                true,
+            );
+            const [reviewed, notReviewed, user, elsewhere, noProject, before] = [
+                12, 13, 14, 15, 16, 17,
+            ].map((n) => `Arxiv-2101.000${n}`);
+            await addedBy(adder, reviewed, { reviewed: true });
+            await addedBy(adder, notReviewed);
+            // the user's paper, which an agent attached to the Project
+            storage.papers = { ...storage.papers, [user]: makePaper(user) };
+            const attached = await request(71, "attach_paper", { id: user }, adder);
+            expect(attached.result.tags).toContain("proj-demo");
+            const otherProject = { ...adder, projectKey: "44".repeat(32) };
+            await addedBy(otherProject, elsewhere, { reviewed: true });
+            await addedBy({ ...auth, clientId: "client-adder-2" }, noProject);
+            // reviewed before PaperMemory kept the Project in a released Provenance
+            storage.papers[before] = {
+                ...makePaper(before),
+                projectHashes: [await sha256Hex(projectKey)],
+                provenance: {
+                    clientName: "Codex",
+                    projectLabel: "Demo",
+                    addedAt: "2026-01-01T00:00:00.000Z",
+                    reason: "Why",
+                    releasedAt: "2026-01-02T00:00:00.000Z",
+                },
+            };
+            for (const id of [user, elsewhere, noProject, before]) {
+                const refused = await request(71, "delete_paper", { id }, wide);
+                expect(refused.error).toEqual({
+                    code: "not-own-addition",
+                    message: ON_REFUSED,
+                });
+                expect(storage.papers).toHaveProperty([id]);
+            }
+            const withoutProject = { ...auth, clientId: "client-wide" };
+            const outside = await request(
+                71,
+                "delete_paper",
+                { id: reviewed },
+                withoutProject,
+            );
+            expect(outside.error).toEqual({
+                code: "not-own-addition",
+                message: OFF_REFUSED,
+            });
+            for (const id of [reviewed, notReviewed]) {
+                const deleted = await request(71, "delete_paper", { id }, wide);
+                expect(deleted.result).toEqual({ deleted: true });
+                expect(storage.papers).not.toHaveProperty([id]);
+            }
+        });
+
+        it("takes a client's switch only from an options page in a tab; anything but enabled: true turns it off; a revoke drops it, so a client paired again starts with it off", async () => {
+            await pairClient("client-switch");
+            const stored = () =>
+                storage.agentClients["client-switch"]?.deleteProjectAdditions;
+            for (const sender of [
+                { url: extensionUrl("popup.html") },
+                optionsPageNoTab,
+                { tab: { id: 41 }, url: "https://example.org/options.html" },
+                { ...optionsPage, id: "another-extension" },
+            ]) {
+                expect(await setSwitch("client-switch", true, sender)).toBeUndefined();
+            }
+            expect(stored()).toBeUndefined();
+            expect(await setSwitch("client-switch", true)).toBe(true);
+            expect(stored()).toBe(true);
+            expect(await setSwitch("client-switch", "true")).toBe(true);
+            expect(stored()).toBe(false);
+            expect(await setSwitch("client-switch", true)).toBe(true);
+            expect(await setSwitch("client-switch", false)).toBe(true);
+            expect(stored()).toBe(false);
+            expect(await setSwitch("client-switch", true)).toBe(true);
+            expect(await revoke("client-switch")).toBe(true);
+            // not re-created: pairing again makes a new client, with its switch off
+            expect(await setSwitch("client-switch", true)).toBe(true);
+            expect(storage.agentClients).not.toHaveProperty(["client-switch"]);
+            // agents never read it: the offscreen document's storage proxy hides it
+            expect(filterStorageRequest("get", ["agentClients"])).toEqual([]);
+        });
+
+        it("reads a client's switch when its deletion is made: turned off meanwhile, the deletion is refused", async () => {
+            const adder = await pairClient("client-adder-3");
+            const late = await pairClient("client-late", {
+                deleteProjectAdditions: true,
+            });
+            const id = "Arxiv-2101.00018";
+            await addedBy(adder, id, { reviewed: true });
+            const release = holdMemoryQueue();
+            const deleting = send(72, "delete_paper", { id }, late);
+            expect(await passedChecks("client-late")).toBe(true);
+            expect(await setSwitch("client-late", false)).toBe(true);
+            await release();
+            expect((await answerTo(deleting)).error).toEqual({
+                code: "not-own-addition",
+                message: OFF_REFUSED,
+            });
+            expect(storage.papers).toHaveProperty([id]);
+        });
+
         it("refuses a change at its commit point if its client was revoked since the job started, and the changes queued behind it, as revoked", async () => {
             const ownId = "Arxiv-2101.00005";
             const clientAuth = await pairWithOwnAddition("client-revoked", ownId);

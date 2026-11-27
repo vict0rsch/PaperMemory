@@ -126,7 +126,7 @@ arguments. `projectKey` and `projectFolderName` are absent when the server has n
 | `add_tags` | `{id, tags[]}` | `Summary` |
 | `append_note` | `{id, text}` | `Summary` |
 | `flag_for_deletion` | `{id, reason}` | `Summary` |
-| `delete_paper` | `{id}` | `{deleted:true}`; else `not-own-addition` |
+| `delete_paper` | `{id}` | `{deleted:true}` for an **Own addition**, or for a **Project addition** of the session's Project when the client's switch (`deleteProjectAdditions`) is on; else `not-own-addition` |
 
 `Summary = {id, title, author, year, venue, tags, url, pdfLink, addDate, codeLink,
 provenance?: {clientName, addedAt, reason, projectLabel?, releasedAt?}}` — never ids or hashes
@@ -221,15 +221,19 @@ projectLabel?, addedAt (ISO), reason}`, `sessionHash = SHA-256(sessionId)`; writ
 Step 9's hook when the pipeline reports `isNew === true` and no Provenance exists; never
 overwritten. The user's edit or Mark as reviewed (the Memory queue's `release`, from a
 page) releases it, never a visit or the pipeline's `enrichment` writes: `{clientName,
-addedAt, reason, projectLabel?, releasedAt}`, without `clientId` and the hashes; a page
+addedAt, reason, projectLabel?, projectHash?, releasedAt}`, without `clientId` and
+`sessionHash` (two stored records merged into one also lose `projectHash`); a page
 operation never writes `provenance`. **Own addition** ⇔ `provenance` is not released,
 `provenance.clientId === auth.clientId` and either
 (`provenance.projectHash` is set and equals SHA-256(`auth.projectKey`)) or (`projectHash` is
-unset and `sessionHash` equals SHA-256(`auth.sessionId`)). `sessionId` = 32 random bytes hex per
-MCP server process, never returned to the model.
+unset and `sessionHash` equals SHA-256(`auth.sessionId`)). **Project addition** ⇔
+`provenance.projectHash` is set and equals SHA-256(`auth.projectKey`), released or not.
+`sessionId` = 32 random bytes hex per MCP server process, never returned to the model.
 
 **Storage.** Extension: `agentAccess = {enabled}`, `agentLibrary = {libraryId}`,
-`agentClients = {[clientId]: {clientName, secretHash, pairedAt, lastSeenAt}}`,
+`agentClients = {[clientId]: {clientName, secretHash, pairedAt, lastSeenAt,
+deleteProjectAdditions?}}` (the switch: only the options page in a tab sets it, with
+`{type: "agent-delete-project-additions", clientId, enabled}`),
 `agentProjects`, `agentReopenOptions` (boolean). MCP side:
 `~/.papermemory/clients/<safeName(libraryId)>/<clientKey>.json`, `clientKey` = first 16 hex of
 SHA-256(`cleanClientName(clientName)`), the name as the extension pairs it (a file named by the

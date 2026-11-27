@@ -413,7 +413,9 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(chrome.store.papers).toEqual({});
     });
 
-    // an agent's Provenance (agentOps.js makeProvenance), and what a release keeps of it
+    // an agent's Provenance (agentOps.js makeProvenance), and what a release keeps of it:
+    // not the client id and session hash (no Own addition), but the Project's hash (it
+    // stays a Project addition)
     const agentProvenance = {
         clientId: "c",
         clientName: "Claude Code",
@@ -426,10 +428,13 @@ describe("Memory queue (memoryQueue.js)", function () {
     const releasedProvenance = {
         clientName: "Claude Code",
         projectLabel: "Demo",
+        projectHash: "h".repeat(64),
         addedAt: "2024-01-01T00:00:00.000Z",
         reason: "Cited in the intro",
         releasedAt: expect.any(String),
     };
+    // two stored records made one: one may be the user's, so no Project addition either
+    const { projectHash, ...mergedProvenance } = releasedProvenance;
 
     it("the pipeline's merge or promotion keeps an agent's paper its own; two stored records made one, or a page's merge, release it; Projects kept", async () => {
         const provenance = agentProvenance;
@@ -450,7 +455,8 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(Object.keys(chrome.store.papers)).toEqual(["pub"]);
         expect(chrome.store.papers.pub.projectHashes).toEqual(["h1"]);
         expect(chrome.store.papers.pub.provenance).toEqual(provenance);
-        // both stored (one may be the user's): one record with both Projects, released
+        // both stored (one may be the user's): one record with both Projects, released,
+        // without the Project's hash, also when the agent's record was released already
         chrome.store.papers = {
             pre: paper("pre", { provenance, projectHashes: ["h1"] }),
             pub: paper("pub", { projectHashes: ["h2"], note: "user note" }),
@@ -458,7 +464,19 @@ describe("Memory queue (memoryQueue.js)", function () {
         await q.runMemoryOp(promotion);
         expect(Object.keys(chrome.store.papers)).toEqual(["pub"]);
         expect(chrome.store.papers.pub.projectHashes).toEqual(["h2", "h1"]);
-        expect(chrome.store.papers.pub.provenance).toEqual(releasedProvenance);
+        expect(chrome.store.papers.pub.provenance).toEqual(mergedProvenance);
+        chrome.store.papers = {
+            pre: paper("pre", { provenance, projectHashes: ["h1"] }),
+            pub: paper("pub", { note: "user note" }),
+        };
+        await q.runMemoryOp({ op: "release", id: "pre" });
+        const reviewed = chrome.store.papers.pre.provenance;
+        expect(reviewed).toEqual(releasedProvenance);
+        await q.runMemoryOp(promotion);
+        expect(chrome.store.papers.pub.provenance).toEqual({
+            ...mergedProvenance,
+            releasedAt: reviewed.releasedAt,
+        });
         // a re-parse merge (e.g. of an anonymous paper an agent added)
         const reparse = {
             op: "merge",
@@ -583,8 +601,9 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(chrome.store.papers.user).not.toHaveProperty("provenance");
     });
 
-    it("a page can neither give a paper a Provenance nor undo a release", async () => {
+    it("a page can neither give a paper a Provenance nor undo a release, nor make it a Project addition", async () => {
         const provenance = agentProvenance;
+        // released before releases kept the Project's hash: no page gives it one
         const released = {
             clientName: "Claude Code",
             addedAt: "2024-01-01T00:00:00.000Z",

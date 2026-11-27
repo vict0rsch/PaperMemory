@@ -2,7 +2,8 @@
 // prefs, sources filter / turn all on-off, auto-tag live counts, tag manager (rename, merge,
 // delete: papers' tags actually change), restore (a backup is downloaded before confirming),
 // token field type, no remote stylesheet or script, Agent access pairing requests (listed,
-// decided, kept current), Agent access status (update available).
+// decided, kept current), a Paired client's switch (asks before turning on), Agent access
+// status (update available).
 import { expect } from "expect";
 import fs from "fs";
 import os from "os";
@@ -2130,7 +2131,8 @@ describe("Options page", function () {
                     [
                         "#agent-pairing .agent-pairing-list .pm-row",
                         "#agent-pairing-requests .agent-pairing-list .pm-row",
-                        "#agent-clients-list .pm-row",
+                        // a client's row, not its switch's
+                        "#agent-clients-list .pm-row:not(.o-agent-permission)",
                     ].join(", "),
                     (rows) =>
                         rows.map((row) => {
@@ -2176,6 +2178,130 @@ describe("Options page", function () {
                             document.documentElement.clientWidth,
                     ),
                 ).toBe(true);
+            } finally {
+                await page.evaluate(
+                    () =>
+                        new Promise((r) =>
+                            chrome.storage.local.remove("agentClients", r),
+                        ),
+                );
+            }
+        });
+
+        it("has a switch per Paired client, off, that asks before letting it delete papers agents added to its projects, and turns off without asking", async function () {
+            const toggle = "#agent-delete-client-switch";
+            await storageSet({
+                agentClients: {
+                    "client-switch": {
+                        clientName: "Codex",
+                        secretHash: "0".repeat(64),
+                        pairedAt: new Date().toISOString(),
+                        lastSeenAt: new Date().toISOString(),
+                    },
+                },
+            });
+            // the background writes it (agentAccess.js), then the list is shown again
+            const written = (value) =>
+                waitForStorage(
+                    (value) =>
+                        new Promise((r) =>
+                            chrome.storage.local.get(
+                                "agentClients",
+                                ({ agentClients }) =>
+                                    r(
+                                        agentClients["client-switch"]
+                                            .deleteProjectAdditions === value,
+                                    ),
+                            ),
+                        ),
+                    value,
+                );
+            const shown = (p, checked) =>
+                p.waitForFunction(
+                    (selector, checked) =>
+                        document.querySelector(selector)?.checked === checked,
+                    { timeout: 5000 },
+                    toggle,
+                    checked,
+                );
+            const focused = (p) => p.evaluate(() => document.activeElement?.id);
+            try {
+                const p = await openStubbed([]);
+                // its label and help; its group is named after the client
+                expect(
+                    await p.$eval(toggle, (el) => ({
+                        checked: el.checked,
+                        label: el.closest("label").querySelector(".pm-row-label")
+                            .textContent,
+                        help: el.closest("label").querySelector(".pm-row-help")
+                            .textContent,
+                        group: document.getElementById(
+                            el
+                                .closest("[role='group']")
+                                .getAttribute("aria-labelledby"),
+                        ).textContent,
+                    })),
+                ).toEqual({
+                    checked: false,
+                    label: "Can delete papers agents added to its projects, even ones you've reviewed",
+                    help: "Never the papers you added. When off, it can delete only the papers it added that you have not reviewed yet.",
+                    group: "Codex",
+                });
+                // turning it on asks first: Cancel keeps it off
+                await p.click(toggle);
+                await p.waitForSelector("#o-dialog[open]");
+                expect(
+                    await p.evaluate(() => ({
+                        title: document.getElementById("o-dialog-title").textContent,
+                        body: [...document.querySelectorAll("#o-dialog-body p")].map(
+                            (el) => el.textContent,
+                        ),
+                        name: document.querySelector("#o-dialog-body bdi").textContent,
+                        buttons: [
+                            ...document.querySelectorAll("#o-dialog-foot button"),
+                        ].map((b) => [b.textContent, b.className]),
+                    })),
+                ).toEqual({
+                    title: "Let this agent delete papers you've reviewed?",
+                    body: [
+                        "Codex will be able to delete papers agents added to its projects, including ones you've reviewed and edited. A mistaken agent, or one tricked by a web page it read, could remove them without asking you.",
+                        "Deleted papers can only be recovered from a backup (Settings → Automatic backups).",
+                    ],
+                    name: "Codex",
+                    buttons: [
+                        ["Cancel", "pm-btn pm-btn-ghost"],
+                        ["Turn on", "pm-btn pm-btn-danger-solid"],
+                    ],
+                });
+                await p.click('#o-dialog-foot button[value=""]');
+                await p.waitForFunction(
+                    () => !document.getElementById("o-dialog").open,
+                );
+                expect(await p.$eval(toggle, (el) => el.checked)).toBe(false);
+                expect(
+                    (await storageGet("agentClients"))["client-switch"],
+                ).not.toHaveProperty("deleteProjectAdditions");
+                // Turn on: the background writes it, and the switch keeps the focus
+                await p.click(toggle);
+                await p.waitForSelector("#o-dialog[open]");
+                await p.click('#o-dialog-foot button[value="ok"]');
+                await written(true);
+                await shown(p, true);
+                expect(await focused(p)).toBe("agent-delete-client-switch");
+                // kept: the page loaded again shows it on
+                await p.reload({ waitUntil: "networkidle0" });
+                await p.waitForFunction(
+                    () => document.documentElement.dataset.optionsReady === "true",
+                    { timeout: 15000 },
+                );
+                await shown(p, true);
+                // off, with the keyboard, without asking
+                await p.focus(toggle);
+                await p.keyboard.press("Space");
+                await written(false);
+                await shown(p, false);
+                expect(await p.$("#o-dialog[open]")).toBeNull();
+                expect(await focused(p)).toBe("agent-delete-client-switch");
             } finally {
                 await page.evaluate(
                     () =>

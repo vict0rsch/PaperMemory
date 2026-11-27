@@ -142,15 +142,19 @@ const addAgentFields = (paper, { tags, projectHash, provenance }, created) => {
  * The user edited the paper (a page's patch, tags added or removed, a merge that is their
  * edit) or marked it reviewed (`release`): it is theirs now, no agent's Own addition, which
  * its agent could delete (it can still flag it). Its Provenance stays as a record of who
- * added it, when and why, released: without the hashes that made it an Own addition, with
- * the time it was first released. Not for a visit, nor for the pipeline's merges and
- * publication fields (`enrichment`), nor for an agent's own writes.
+ * added it, when and why, released: without the client id and session hash that made it an
+ * Own addition, with the time it was first released. It keeps the Project's hash: the paper
+ * stays a Project addition, which only a client the user lets may delete (agentAccess.js).
+ * Not for a visit, nor for the pipeline's merges and publication fields (`enrichment`), nor
+ * for an agent's own writes.
  */
 const releaseProvenance = (paper) => {
     if (paper.provenance && !paper.provenance.releasedAt) {
-        const { clientName, addedAt, reason, projectLabel } = paper.provenance;
+        const { clientName, addedAt, reason, projectLabel, projectHash } =
+            paper.provenance;
         paper.provenance = { clientName, addedAt, reason };
         if (projectLabel) paper.provenance.projectLabel = projectLabel;
+        if (projectHash) paper.provenance.projectHash = projectHash;
         paper.provenance.releasedAt = new Date().toJSON();
     }
     return paper;
@@ -175,9 +179,9 @@ const latest = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
  * published one's, a blank line, the other's; once if identical); the published code
  * link, the other's added to the note as "Code (preprint): <url>" when different;
  * favourite if either; visits summed; first added; last opened; Project memberships
- * (union). Its Provenance released, even by the pipeline's merge: one of the two records
- * may be the user's own, so the record they make is no agent's Own addition (an agent can
- * still flag it).
+ * (union). Its Provenance released, even by the pipeline's merge, and without the Project's
+ * hash: one of the two records may be the user's own, so the record they make is neither an
+ * agent's Own addition nor a Project addition (an agent can still flag it).
  * @param {object} published The record that stays (its metadata wins)
  * @param {object} other The record merged into it
  * @returns {object}
@@ -211,7 +215,12 @@ export const reconcileRecords = (published, other) => {
         ...new Set([...(published.projectHashes ?? []), ...(other.projectHashes ?? [])]),
     ];
     if (projectHashes.length) out.projectHashes = projectHashes;
-    return releaseProvenance(out);
+    releaseProvenance(out);
+    if (out.provenance?.projectHash) {
+        const { projectHash, ...provenance } = out.provenance;
+        out.provenance = provenance;
+    }
+    return out;
 };
 
 /**
