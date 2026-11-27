@@ -223,7 +223,7 @@ overwritten. The user's edit or Mark as reviewed (the Memory queue's `release`, 
 page) releases it, never a visit or the pipeline's `enrichment` writes: `{clientName,
 addedAt, reason, projectLabel?, projectHash?, releasedAt}`, without `clientId` and
 `sessionHash` (two stored records merged into one also lose `projectHash`); a page
-operation never writes `provenance`. **Own addition** ⇔ `provenance` is not released,
+operation never writes `provenance` (a whole-Memory `replace`, a restore from a backup file or Gist pull/first sync, keeps the Provenance in the data it brings, which the user chose to load). **Own addition** ⇔ `provenance` is not released,
 `provenance.clientId === auth.clientId` and either
 (`provenance.projectHash` is set and equals SHA-256(`auth.projectKey`)) or (`projectHash` is
 unset and `sessionHash` equals SHA-256(`auth.sessionId`)). **Project addition** ⇔

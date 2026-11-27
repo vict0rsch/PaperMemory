@@ -977,8 +977,11 @@ const checkPublication = (id, signal) => {
 };
 
 /** Find published version (the pane): a click while it looks asks nothing more */
-const findPublication = (id) => {
-    if (stillUnpublished(id)) checkPublication(id);
+const findPublication = async (id) => {
+    if (!stillUnpublished(id)) return;
+    // joined a run's search that its Stop ended: ask again, so the pane ends in a real status
+    const result = await checkPublication(id);
+    if (result?.stopped && stillUnpublished(id)) checkPublication(id);
 };
 
 /**
@@ -1423,14 +1426,16 @@ const renderSidebar = () => {
     const favOn = state.memoryFilters.some((f) => f.type === "fav");
     const tagOn = state.memoryFilters.some((f) => f.type === "tag");
     const agent = state.memoryFilters.find((f) => f.type === "agent");
-    const unpublishedOn = state.memoryFilters.some((f) => f.type === "unpublished");
+    const unpublishedFilterOn = state.memoryFilters.some(
+        (f) => f.type === "unpublished",
+    );
     $("m-all").setAttribute(
         "aria-current",
-        String(!favOn && !tagOn && !agent && !unpublishedOn),
+        String(!favOn && !tagOn && !agent && !unpublishedFilterOn),
     );
     $("m-favs").setAttribute("aria-current", String(favOn));
     $("m-fav-count").textContent = state.sortedPapers.filter((p) => p.favorite).length;
-    $("m-unpublished").setAttribute("aria-current", String(unpublishedOn));
+    $("m-unpublished").setAttribute("aria-current", String(unpublishedFilterOn));
     $("m-unpublished-count").textContent =
         state.sortedPapers.filter(isUnpublished).length;
     // papers agents added: shown once there is one

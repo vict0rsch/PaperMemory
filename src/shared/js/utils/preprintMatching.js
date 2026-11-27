@@ -1,5 +1,6 @@
-// Preprint / publication discovery helpers (used by paper.js, background, bibMatcher,
-// fullMemory).
+// Preprint / publication discovery helpers (used by paper.js, urls.js, the background
+// (background.js, arxivMeta.js), bibMatcher, fullMemory, the popup's memory.js, the options
+// page's io.js and debug.js).
 import {
     log,
     info,
