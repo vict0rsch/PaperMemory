@@ -618,6 +618,42 @@ describe("Test PaperMemory Popup UI - Known Paper Page", function () {
             expect(all).toMatch(/Alexei A\. Efros · 2017$/);
         });
 
+        it("should mark a paper an agent added in the status line, and release nothing by showing it", async function () {
+            // noon UTC: 20 Nov from UTC-12 to UTC+11
+            const provenance = {
+                clientId: "client-1",
+                clientName: "Claude Code",
+                sessionHash: "s".repeat(64),
+                projectHash: "h".repeat(64),
+                projectLabel: "GAN survey",
+                addedAt: "2026-11-20T12:00:00.000Z",
+                reason: "The CycleGAN baseline",
+            };
+            const added = structuredClone(testData);
+            added[arxivPaperId].provenance = provenance;
+            await setStorage(PMPage, "papers", added);
+            await setupPopupWithMockedTab(PMPage, arxivPaperUrl, arxivPaperId);
+            const label = "Added by Claude Code for project GAN survey on 20 Nov 2026";
+            expect(
+                await PMPage.$eval(
+                    "#popup-paper-main .pm-pv-status .pm-agent",
+                    (el) => [
+                        el.getAttribute("role"),
+                        el.getAttribute("aria-label"),
+                        el.dataset.tip,
+                        el.classList.contains("is-released"),
+                    ],
+                ),
+            ).toEqual(["img", label, label, false]);
+            expect((await getMemoryPapers(PMPage))[arxivPaperId].provenance).toEqual(
+                provenance,
+            );
+            // a paper no agent added: no badge
+            await setStorage(PMPage, "papers", testData);
+            await setupPopupWithMockedTab(PMPage, arxivPaperUrl, arxivPaperId);
+            expect(await PMPage.$("#popup-paper-main .pm-agent")).toBeNull();
+        });
+
         it("should open the Info panel from the status line's ⓘ and close it on a second click or outside", async function () {
             await setupPopupWithMockedTab(PMPage, arxivPaperUrl, arxivPaperId);
             expect(await infoPanel()).toBe(null);

@@ -54,6 +54,7 @@ import {
     getPopupCodeLinkHTML,
     getPopupNoteHTML,
     getPopupPaperHTML,
+    labelAgentBadges,
 } from "@pm/popup/js/templates.js";
 import {
     closePopupModal,
@@ -869,6 +870,7 @@ const showPaperView = (id, url, is) => {
     );
     showId("isArxiv", "flex");
     paintIcons(findEl({ element: "isArxiv" }));
+    labelAgentBadges(findEl({ element: "isArxiv" }));
 
     // ----- fields
     mountPaperTags(id);

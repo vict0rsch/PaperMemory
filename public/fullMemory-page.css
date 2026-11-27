@@ -43,6 +43,12 @@
 #m-favs[aria-current="true"] .m-fav {
     fill: currentColor;
 }
+/* "Not reviewed yet", under "Added by an agent": its text in line with that item's */
+.m-side .o-nav .m-subnav {
+    height: 30px;
+    padding-left: 36px;
+    font-weight: var(--pm-fw);
+}
 .m-tagfilter {
     min-height: 28px;
     margin: 0 0 6px;

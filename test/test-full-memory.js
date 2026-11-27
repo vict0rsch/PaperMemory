@@ -1,6 +1,7 @@
 // fullMemory (the Memory in a tab): the table and its sort headers, tag clicks, bulk select
 // and bulk actions through the background queue, the details drawer (900 to 1200px), the
-// popup's rows below 900px, and the live refresh (selection kept, held while editing).
+// popup's rows below 900px, the live refresh (selection kept, held while editing), and the
+// papers agents added (badge, sidebar filter).
 
 import { expect } from "expect";
 import { basename } from "node:path";
@@ -502,5 +503,176 @@ describe("Test PaperMemory fullMemory page", function () {
         expect(await count()).toBe(63);
         expect(await page.evaluate(() => document.activeElement.id)).toBe(target);
         expect(await page.evaluate(() => window.scrollY)).toBe(top);
+    });
+
+    // an agent's Provenance (agentOps.js makeProvenance; noon UTC: the same day from UTC-12
+    // to UTC+11), and another agent's, released by the user (memoryQueue.js)
+    const AGENT = {
+        clientId: "client-1",
+        clientName: "Claude Code",
+        sessionHash: "s".repeat(64),
+        projectHash: "h".repeat(64),
+        projectLabel: "GAN survey",
+        addedAt: "2026-11-20T12:00:00.000Z",
+        reason: "The CycleGAN baseline",
+    };
+    const RELEASED = {
+        clientName: "Codex",
+        addedAt: "2026-11-12T12:00:00.000Z",
+        reason: "A random search baseline",
+        releasedAt: "2026-11-13T12:00:00.000Z",
+    };
+    /** The test Memory: CG added by an agent (not reviewed yet), JMLR by another (reviewed) */
+    const withAgents = (provenance = AGENT) => {
+        const data = structuredClone(testData);
+        data[CG].provenance = provenance;
+        data[JMLR].provenance = RELEASED;
+        return data;
+    };
+    const cgRow = `#memory-container--${CG.replace(".", "\\.")}`;
+    const badge = (sel) =>
+        page.$eval(sel, (el) => ({
+            role: el.getAttribute("role"),
+            label: el.getAttribute("aria-label"),
+            tip: el.dataset.tip,
+            released: el.classList.contains("is-released"),
+        }));
+    const tooltip = () =>
+        page.waitForFunction(
+            () => document.querySelector(".pm-tip-float:not([hidden])")?.textContent,
+        );
+
+    it("should mark the papers agents added, quieter once reviewed, and release none by showing them", async function () {
+        await open(1440, withAgents());
+        const before = await stored();
+        const added = "Added by Claude Code for project GAN survey on 20 Nov 2026";
+        const reviewed = "Added by Codex on 12 Nov 2026";
+        expect(await badge(`${row(CG)} .pm-agent`)).toEqual({
+            role: "img",
+            label: added,
+            tip: added,
+            released: false,
+        });
+        expect(await badge(`${row(JMLR)} .pm-agent`)).toEqual({
+            role: "img",
+            label: reviewed,
+            tip: reviewed,
+            released: true,
+        });
+        expect(await page.$(`${row(RSC)} .pm-agent`)).toBeNull();
+        await page.hover(`${row(CG)} .pm-agent`);
+        expect(await (await tooltip()).jsonValue()).toBe(added);
+        // its details, then the popup's rows below 900px
+        await page.click(`${row(CG)} .m-t`);
+        await page.setViewport({ width: 800, height: 900 });
+        await page.waitForSelector(`${cgRow} .pm-agent`);
+        expect(await badge(`${cgRow} .pm-agent`)).toMatchObject({ label: added });
+        expect(await badge(`#memory-container--${JMLR} .pm-agent`)).toMatchObject({
+            label: reviewed,
+            released: true,
+        });
+        expect(await page.$(`#memory-container--${RSC} .pm-agent`)).toBeNull();
+        // shown, hovered, current: still not reviewed, nothing written
+        const after = await stored();
+        expect(after.papers[CG].provenance).toEqual(AGENT);
+        expect(after.papers[JMLR].provenance).toEqual(RELEASED);
+        expect(after.papersRevision).toBe(before.papersRevision);
+    });
+
+    it("should show an agent's name and Project label as text, without invisible or bidi characters", async function () {
+        await open(
+            1440,
+            withAgents({
+                ...AGENT,
+                clientName: 'Claude‮​ Code<img src=x onerror="window.__pwned = 1">',
+                projectLabel: "⁧GAN</span><b>survey</b>⁩",
+            }),
+        );
+        const label =
+            'Added by Claude Code<img src=x onerror="window.__pwned = 1"> for project GAN</span><b>survey</b> on 20 Nov 2026';
+        /** Elements in the rows that are not ours, the badge's children (its icon), pwned */
+        const markup = (sel) =>
+            page.evaluate(
+                (sel) => [
+                    document.querySelectorAll(
+                        "#m-tbody img, #m-tbody b, #memory-table img, #memory-table b",
+                    ).length,
+                    [...document.querySelector(sel).children].map((el) => el.tagName),
+                    "__pwned" in window,
+                ],
+                sel,
+            );
+        expect(await badge(`${row(CG)} .pm-agent`)).toMatchObject({
+            label,
+            tip: label,
+        });
+        expect(await markup(`${row(CG)} .pm-agent`)).toEqual([0, ["svg"], false]);
+        await page.setViewport({ width: 800, height: 900 });
+        await page.waitForSelector(`${cgRow} .pm-agent`);
+        expect(await badge(`${cgRow} .pm-agent`)).toMatchObject({ label, tip: label });
+        expect(await markup(`${cgRow} .pm-agent`)).toEqual([0, ["svg"], false]);
+        await page.hover(`${cgRow} .pm-agent`);
+        expect(await (await tooltip()).jsonValue()).toBe(label);
+    });
+
+    it("should filter the papers agents added, and those not reviewed yet, with the tag filters and the search", async function () {
+        // no paper added by an agent: no agent filter
+        await open(1440);
+        expect(await page.$eval("#m-agents", (el) => el.hidden)).toBe(true);
+        await page.close();
+        await open(1440, withAgents());
+        const filters = () => page.evaluate(() => PMDebug.config.state.memoryFilters);
+        const sidebar = () =>
+            page.evaluate(() =>
+                ["m-all", "m-agents", "m-unreviewed"].map(
+                    (id) =>
+                        `${document.getElementById(id).getAttribute("aria-current")} ${document.getElementById(id).textContent}`,
+                ),
+            );
+        const pills = () =>
+            page.$$eval("#memory-pills .pm-chip", (chips) =>
+                chips.map((c) => c.textContent),
+            );
+        expect(await sidebar()).toEqual([
+            "true All papers3",
+            "false Added by an agent2",
+            "false Not reviewed yet1",
+        ]);
+        await page.click("#m-agents");
+        expect(await rowIds()).toEqual([JMLR, CG]);
+        expect(await pills()).toEqual(["Added by an agent"]);
+        // one agent filter at a time: Not reviewed yet replaces it
+        await page.click("#m-unreviewed");
+        expect(await rowIds()).toEqual([CG]);
+        expect(await filters()).toEqual([{ type: "agent", value: "unreviewed" }]);
+        expect(await pills()).toEqual(["Not reviewed yet"]);
+        expect(await sidebar()).toEqual([
+            "false All papers3",
+            "false Added by an agent2",
+            "true Not reviewed yet1",
+        ]);
+        // with a tag filter: the reviewed paper's tag, then every agent's paper again
+        await page.click('#m-taglist .m-tag[data-tag="optimization"]');
+        expect(await rowIds()).toEqual([]);
+        await page.click("#m-agents");
+        expect(await rowIds()).toEqual([JMLR]);
+        expect(await filters()).toEqual([
+            { type: "tag", value: "optimization" },
+            { type: "agent", value: "" },
+        ]);
+        // with the search text
+        await page.click('#m-taglist .m-tag[data-tag="optimization"]');
+        await page.type("#memory-search", "unpaired");
+        await page.waitForFunction(
+            () => document.querySelectorAll("#m-tbody tr").length === 1,
+        );
+        expect(await rowIds()).toEqual([CG]);
+        // the active one again turns it off; All papers clears every filter
+        await page.click("#m-agents");
+        expect(await filters()).toEqual([]);
+        await page.click("#m-unreviewed");
+        await page.click("#m-all");
+        expect(await filters()).toEqual([]);
+        expect(await rowIds()).toEqual([RSC, JMLR, CG]);
     });
 });

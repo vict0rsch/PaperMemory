@@ -42,6 +42,7 @@ import {
     setListRenderer,
     setMemorySort,
     showOnlyTag,
+    toggleAgentFilter,
     toggleFavouritesFilter,
     toggleSortMenu,
     toggleTagFilter,
@@ -65,10 +66,12 @@ import {
     paperBibtex,
 } from "@pm/popup/js/handlers.js";
 import {
+    agentBadgeHTML,
     authorList,
     dateAndTime,
     getMemoryEmptyHTML,
     getPaperInfoHTML,
+    labelAgentBadges,
     timeAgo,
 } from "@pm/popup/js/templates.js";
 import { showToast } from "@pm/popup/js/popup.js";
@@ -164,7 +167,7 @@ const rowHTML = (paper) => {
     return /*html*/ `<tr class="${cls.join(" ")}" tabindex="0" data-id="${id}" aria-label="${title}">
         <td class="c-check"><input type="checkbox" class="pm-check m-select" tabindex="-1" aria-label="Select ${title}"${selected ? " checked" : ""} /></td>
         <td class="c-fav"><button type="button" class="m-star" tabindex="-1" aria-pressed="${fav}" aria-label="${favLabel(fav)}" data-tip="${favLabel(fav)}">${icon("star")}</button></td>
-        <td class="c-paper"><div class="m-t">${title}</div><div class="m-a"><span class="m-authors">${rowAuthors(paper)}</span>${paper.note ? glyph("doc", "Has a note") : ""}${paper.codeLink ? glyph("code", "Has a code link") : ""}</div></td>
+        <td class="c-paper"><div class="m-t">${title}</div><div class="m-a"><span class="m-authors">${rowAuthors(paper)}</span>${agentBadgeHTML(paper)}${paper.note ? glyph("doc", "Has a note") : ""}${paper.codeLink ? glyph("code", "Has a code link") : ""}</div></td>
         <td class="c-venue">${venue ? `<span class="m-venue">${escapeHtml(venue)}</span>` : ""}</td>
         <td class="c-year">${escapeHtml(paper.year ?? "")}</td>
         <td class="c-tags"><div class="m-tags">${tags}</div></td>
@@ -243,6 +246,7 @@ const renderTable = (pagination) => {
         tbody.insertAdjacentHTML("beforeend", rows.join(""));
         setDrawer(drawerIsOpen()); // the new rows' ⓘ
     }
+    labelAgentBadges(tbody);
     markTruncated(tbody);
     return true;
 };
@@ -865,9 +869,22 @@ const renderTagList = () => {
 const renderSidebar = () => {
     const favOn = state.memoryFilters.some((f) => f.type === "fav");
     const tagOn = state.memoryFilters.some((f) => f.type === "tag");
-    $("m-all").setAttribute("aria-current", String(!favOn && !tagOn));
+    const agent = state.memoryFilters.find((f) => f.type === "agent");
+    $("m-all").setAttribute("aria-current", String(!favOn && !tagOn && !agent));
     $("m-favs").setAttribute("aria-current", String(favOn));
     $("m-fav-count").textContent = state.sortedPapers.filter((p) => p.favorite).length;
+    // papers agents added: shown once there is one
+    const added = state.sortedPapers.filter((p) => p.provenance);
+    $("m-agents").hidden = $("m-unreviewed").hidden = !added.length && !agent;
+    $("m-agents").setAttribute("aria-current", String(agent?.value === ""));
+    $("m-unreviewed").setAttribute(
+        "aria-current",
+        String(agent?.value === "unreviewed"),
+    );
+    $("m-agent-count").textContent = added.length;
+    $("m-unreviewed-count").textContent = added.filter(
+        (p) => !p.provenance.releasedAt,
+    ).length;
     $("m-tag-count").textContent = tagCounts().size;
     renderTagList();
 };
@@ -1110,6 +1127,14 @@ const setupEvents = () => {
     addListener("m-favs", "click", (e) => {
         e.preventDefault();
         toggleFavouritesFilter();
+    });
+    addListener("m-agents", "click", (e) => {
+        e.preventDefault();
+        toggleAgentFilter("");
+    });
+    addListener("m-unreviewed", "click", (e) => {
+        e.preventDefault();
+        toggleAgentFilter("unreviewed");
     });
     addListener("m-tag-filter", "input", renderTagList);
     addListener("m-taglist", "click", (e) => {

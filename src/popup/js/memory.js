@@ -27,6 +27,7 @@ import {
     getMemoryEditHTML,
     getMemoryEmptyHTML,
     getNoMemoryHTML,
+    labelAgentBadges,
 } from "@pm/popup/js/templates.js";
 import {
     closeMenu,
@@ -214,6 +215,7 @@ export const refreshPaperDisplays = (id, { paperView = true } = {}) => {
         tpl.innerHTML = getMemoryItemHTML(state.papers[id]).trim();
         const next = tpl.content.firstElementChild;
         row.replaceWith(next);
+        labelAgentBadges(next);
         if (noteOpen) {
             const more = next.querySelector(".pm-note-more");
             next.querySelector(".pm-item-note")?.classList.add("is-open");
@@ -449,6 +451,10 @@ const filterTest = (filter) => {
     if (filter.type === "code") return codeTest(filter.value);
     if (filter.type === "year") return yearTest(parseYears(filter.value));
     if (filter.type === "fav") return (paper) => !!paper.favorite;
+    if (filter.type === "agent")
+        return (paper) =>
+            !!paper.provenance &&
+            (filter.value !== "unreviewed" || !paper.provenance.releasedAt);
     return () => true;
 };
 
@@ -558,8 +564,15 @@ export const setMemorySort = (key, reversed = false) => {
 // ----- pills
 
 const FILTER_NAMES = { tag: "tag", code: "code", year: "year" };
+// papers an agent added (fullMemory's sidebar): "" all of them, "unreviewed" those the user
+// has not opened or edited since (their Provenance is not released)
+const AGENT_FILTERS = { "": "Added by an agent", unreviewed: "Not reviewed yet" };
 const filterText = (f) =>
-    f.type === "fav" ? "favourites" : `${FILTER_NAMES[f.type]} ${f.value}`;
+    f.type === "fav"
+        ? "favourites"
+        : f.type === "agent"
+          ? AGENT_FILTERS[f.value].toLowerCase()
+          : `${FILTER_NAMES[f.type]} ${f.value}`;
 
 /** Filter pills under the field, the "N filters" chip and the favourites star */
 export const renderFilters = () => {
@@ -570,17 +583,26 @@ export const renderFilters = () => {
         state.memoryFilters.forEach((filter, i) => {
             const chip = document.createElement("span");
             chip.className = "pm-chip pm-chip-filter";
+            const agent = filter.type === "agent";
             chip.title =
                 filter.type === "fav"
                     ? "Favourites only"
-                    : `${filter.type}: ${filter.value}`;
-            if (filter.type !== "fav") {
+                    : agent
+                      ? `Added by an agent${filter.value ? ", not opened or edited since" : ""}`
+                      : `${filter.type}: ${filter.value}`;
+            if (agent) chip.innerHTML = icon("bot");
+            else if (filter.type !== "fav") {
                 const b = document.createElement("b");
                 b.textContent = FILTER_NAMES[filter.type];
                 chip.append(b);
             }
             const text = document.createElement("span");
-            text.textContent = filter.type === "fav" ? "★ Favourites" : filter.value;
+            text.textContent =
+                filter.type === "fav"
+                    ? "★ Favourites"
+                    : agent
+                      ? AGENT_FILTERS[filter.value]
+                      : filter.value;
             const x = document.createElement("button");
             x.type = "button";
             x.className = "pm-chip-x";
@@ -655,6 +677,18 @@ export const toggleFavouritesFilter = () => {
     const i = state.memoryFilters.findIndex((f) => f.type === "fav");
     i >= 0 ? removeFilter(i) : addFilter({ type: "fav", value: "" });
     renderSortMenu();
+};
+
+/**
+ * Papers an agent added (fullMemory's sidebar), on or off: one agent filter at a time, so it
+ * replaces the other
+ * @param {"" | "unreviewed"} value "" all of them, "unreviewed" those not reviewed yet
+ */
+export const toggleAgentFilter = (value) => {
+    const i = state.memoryFilters.findIndex((f) => f.type === "agent");
+    if (i >= 0 && state.memoryFilters[i].value === value) return removeFilter(i);
+    if (i >= 0) state.memoryFilters.splice(i, 1);
+    addFilter({ type: "agent", value });
 };
 
 /**
@@ -992,6 +1026,7 @@ export const displayMemoryTable = (pagination = 0) => {
     } else {
         memoryTable.insertAdjacentHTML("beforeend", rows.join(""));
     }
+    labelAgentBadges(memoryTable);
     markNotes(memoryTable);
     addEventsToMemoryItems();
     info("Display duration (s): " + (Date.now() - start) / 1e3);

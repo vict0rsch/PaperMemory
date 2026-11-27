@@ -1317,6 +1317,26 @@
     overflow-wrap: anywhere;
 }
 
+/* ---------- agent badge: a paper an agent added (rows, paper view) ---------- */
+/* a shade stronger than the metadata around it; quieter once the user opened or edited the
+   paper (its Provenance released) */
+.pm-agent {
+    display: inline-flex;
+    flex: none;
+    color: var(--pm-text-2);
+}
+.pm-agent.is-released {
+    color: var(--pm-text-3);
+    opacity: 0.6;
+}
+.pm-agent .pm-i,
+.pm-item-side .pm-agent .pm-i {
+    width: 14px;
+    height: 14px;
+    color: inherit;
+    fill: none;
+}
+
 /* links that leave the popup (a new tab): ↗ after their text, not read out */
 a.link-in-new-tab::after,
 .pm-out::after {
