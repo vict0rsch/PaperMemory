@@ -232,6 +232,30 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(chrome.store.papersRevision).toBe(4);
     });
 
+    it("removeTags removes from the tags stored now, in one batch write (fullMemory's bulk Remove tags)", async () => {
+        chrome.store.papers = {
+            a: paper("a", { tags: ["proj-x", "review", "vision"] }),
+            b: paper("b", { tags: ["nlp"], provenance: { clientId: "c" } }),
+        };
+        chrome.store.papersRevision = 3;
+        const answer = await q.runMemoryOp({
+            op: "batch",
+            ops: ["a", "b", "gone"].map((id) => ({
+                op: "removeTags",
+                id,
+                tags: ["review", "proj-x"],
+            })),
+        });
+        expect(answer.ok).toBe(true);
+        expect(chrome.store.papers.a.tags).toEqual(["vision"]);
+        // none of its tags removed: not changed, its Provenance not released
+        expect(chrome.store.papers.b.tags).toEqual(["nlp"]);
+        expect(chrome.store.papers.b.provenance).toEqual({ clientId: "c" });
+        expect(chrome.store.papers.gone).toBeUndefined(); // never re-created
+        expect(answer.result.results[2]).toEqual({ missing: true });
+        expect(chrome.store.papersRevision).toBe(4);
+    });
+
     it("an agent change checks the Memory as stored now and is written only when it asks", async () => {
         chrome.store.papers = { a: paper("a") };
         chrome.store.papersRevision = 3;
@@ -447,15 +471,25 @@ describe("Memory queue (memoryQueue.js)", function () {
 
     it("the user's visit or edit releases an agent's paper's Provenance; its own writes, the enrichment patch and a tag rename do not", async () => {
         const provenance = agentProvenance;
-        const ids = ["visit", "patch", "addTags", "enrichment", "attach", "agent", "retag"];
+        const ids = [
+            "visit",
+            "patch",
+            "addTags",
+            "removeTags",
+            "enrichment",
+            "attach",
+            "agent",
+            "retag",
+        ];
         chrome.store.papers = Object.fromEntries(
             ids.map((id) => [id, paper(id, { provenance, tags: ["review"] })]),
         );
         chrome.store.papers.user = paper("user");
-        // the user's: a visit, an edit, tags added in bulk (fullMemory)
+        // the user's: a visit, an edit, tags added or removed in bulk (fullMemory)
         await q.runMemoryOp({ op: "visit", id: "visit" });
         await q.runMemoryOp({ op: "patch", id: "patch", fields: { note: "mine" } });
         await q.runMemoryOp({ op: "addTags", id: "addTags", tags: ["read"] });
+        await q.runMemoryOp({ op: "removeTags", id: "removeTags", tags: ["review"] });
         // not the user's: the pipeline's publication fields, an agent's attach or change,
         // a Memory-wide tag rename
         await q.runMemoryOp({
@@ -476,7 +510,7 @@ describe("Memory queue (memoryQueue.js)", function () {
         });
         await q.runMemoryOp({ op: "retag", mapping: [["review", "to-review"]] });
         const stored = (id) => chrome.store.papers[id].provenance;
-        for (const id of ["visit", "patch", "addTags"])
+        for (const id of ["visit", "patch", "addTags", "removeTags"])
             expect(stored(id)).toEqual(releasedProvenance);
         for (const id of ["enrichment", "attach", "agent", "retag"])
             expect(stored(id)).toEqual(provenance);

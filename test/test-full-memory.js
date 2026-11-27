@@ -675,4 +675,213 @@ describe("Test PaperMemory fullMemory page", function () {
         expect(await filters()).toEqual([]);
         expect(await rowIds()).toEqual([RSC, JMLR, CG]);
     });
+
+    /** The test Memory with 10 tags (2 Project tags); CG added by an agent */
+    const withTags = () => {
+        const data = withAgents();
+        data[CG].tags = ["gan", "proj-gan-survey", "review", "vision", "zebra"];
+        data[JMLR].tags = ["baselines", "optimization", "review"];
+        data[RSC].tags = ["microscopy", "proj-thesis", "review", "to-read", "vision"];
+        return data;
+    };
+    /** The Remove tags dialog: its groups' rows (visible ones), what the button says */
+    const untagDialog = () =>
+        page.evaluate(() => ({
+            title: document.getElementById("o-dialog-title").textContent,
+            groups: [...document.querySelectorAll("#o-dialog .m-untag-group")].map(
+                (g) => [
+                    g.getAttribute("aria-label"),
+                    [...g.querySelectorAll(".m-untag-row")]
+                        .filter((row) => !row.hidden)
+                        .map((row) => row.textContent),
+                ],
+            ),
+            checked: document.querySelectorAll("#o-dialog input:checked").length,
+            none: !document.querySelector("#o-dialog .m-tag-none").hidden,
+            remove: (({ textContent, disabled }) => [textContent, disabled])(
+                document.querySelector('#o-dialog-foot [value="remove"]'),
+            ),
+        }));
+    /** The Memory operations this page sends from now on */
+    const recordOps = () =>
+        page.evaluate(() => {
+            window.__ops = [];
+            const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+            chrome.runtime.sendMessage = (msg, cb) => {
+                if (msg?.type === "memory") window.__ops.push(msg.op);
+                return send(msg, cb);
+            };
+        });
+    const toast = () =>
+        page.$eval("#popup-feedback-copied span", (el) => el.textContent);
+
+    it("should list the selected papers' tags with their counts, Project tags apart, and remove the checked ones in one queued operation", async function () {
+        await open(1440, withTags());
+        await page.click("#m-select-all");
+        const before = (await stored()).papersRevision;
+        await page.click('[data-bulk="untag"]');
+        await page.waitForSelector("#o-dialog[open] .m-untag");
+        // most papers first, then A to Z; Project tags in their own group; none checked
+        expect(await untagDialog()).toEqual({
+            title: "Remove tags from 3 papers",
+            groups: [
+                [
+                    "Tags",
+                    [
+                        "review 3/3",
+                        "vision 2/3",
+                        "baselines 1/3",
+                        "gan 1/3",
+                        "microscopy 1/3",
+                        "optimization 1/3",
+                        "to-read 1/3",
+                        "zebra 1/3",
+                    ],
+                ],
+                ["Project tags", ["proj-gan-survey 1/3", "proj-thesis 1/3"]],
+            ],
+            checked: 0,
+            none: false,
+            remove: ["Remove tags", true],
+        });
+        expect(
+            await page.$eval("#o-dialog .m-untag-hint", (el) => el.textContent),
+        ).toBe(
+            "Removing one only removes the tag: the papers stay in the agent's project.",
+        );
+        // more than 8 tags: a filter, with the focus; ↵ there does not close the dialog
+        await page.waitForFunction(() =>
+            document.activeElement.matches(".m-untag .m-tagfilter input"),
+        );
+        await page.keyboard.type("pro");
+        await page.keyboard.press("Enter");
+        expect(await page.$eval("#o-dialog", (el) => el.open)).toBe(true);
+        expect((await untagDialog()).groups).toEqual([
+            ["Tags", []],
+            ["Project tags", ["proj-gan-survey 1/3", "proj-thesis 1/3"]],
+        ]);
+        await page.keyboard.type("zzz");
+        expect((await untagDialog()).none).toBe(true);
+        await page.$eval("#o-dialog .m-tagfilter input", (el) => {
+            el.value = "";
+            el.dispatchEvent(new Event("input"));
+        });
+        expect((await untagDialog()).none).toBe(false);
+        // keys: Tab to the first tag, space checks it
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate(() => document.activeElement.value)).toBe("review");
+        await page.keyboard.press("Space");
+        const dialog = await untagDialog();
+        expect([dialog.checked, dialog.remove]).toEqual([1, ["Remove 1 tag", false]]);
+        await page.click('#o-dialog input[value="proj-thesis"]');
+        expect((await untagDialog()).remove).toEqual(["Remove 2 tags", false]);
+        await page.click('#o-dialog input[value="proj-thesis"]');
+        expect((await untagDialog()).remove).toEqual(["Remove 1 tag", false]);
+        await recordOps();
+        await page.click('#o-dialog-foot [value="remove"]');
+        await page.waitForFunction(() => !document.getElementById("o-dialog").open);
+        await page.waitForFunction(
+            (id) =>
+                !document
+                    .querySelector(`tr[data-id="${id}"] .m-tags`)
+                    .textContent.includes("review"),
+            {},
+            RSC,
+        );
+        const { papers, papersRevision } = await stored();
+        expect(papers[CG].tags).toEqual(["gan", "proj-gan-survey", "vision", "zebra"]);
+        expect(papers[JMLR].tags).toEqual(["baselines", "optimization"]);
+        expect(papers[RSC].tags).toEqual([
+            "microscopy",
+            "proj-thesis",
+            "to-read",
+            "vision",
+        ]);
+        expect(papersRevision).toBe(before + 1); // one write: a single batch
+        // the user's edit: the agent's paper is reviewed now
+        expect(papers[CG].provenance).toEqual({
+            clientName: AGENT.clientName,
+            projectLabel: AGENT.projectLabel,
+            addedAt: AGENT.addedAt,
+            reason: AGENT.reason,
+            releasedAt: expect.any(String),
+        });
+        expect(await toast()).toBe("Removed review from 3 papers");
+        expect(await page.$$eval("#m-tbody tr.is-selected", (trs) => trs.length)).toBe(
+            3,
+        );
+        // several tags: only the papers that have one get an operation
+        expect(await page.evaluate(() => window.__ops.length)).toBe(1);
+        await page.click('[data-bulk="untag"]');
+        await page.waitForSelector("#o-dialog[open] .m-untag");
+        await page.click('#o-dialog input[value="vision"]');
+        await page.click('#o-dialog input[value="proj-thesis"]');
+        await page.click('#o-dialog-foot [value="remove"]');
+        await page.waitForFunction(() => !document.getElementById("o-dialog").open);
+        await page.waitForFunction(() => window.__ops.length === 2);
+        const ops = await page.evaluate(() => window.__ops[1]);
+        expect(ops.op).toBe("batch");
+        expect(ops.ops.map((o) => [o.op, o.id, o.tags.sort()]).sort()).toEqual([
+            ["removeTags", CG, ["proj-thesis", "vision"]],
+            ["removeTags", RSC, ["proj-thesis", "vision"]],
+        ]);
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#popup-feedback-copied span").textContent ===
+                "Removed 2 tags from 2 papers",
+        );
+        const after = (await stored()).papers;
+        expect(after[RSC].tags).toEqual(["microscopy", "to-read"]);
+        expect(after[CG].tags).toEqual(["gan", "proj-gan-survey", "zebra"]);
+        expect(after[JMLR].tags).toEqual(["baselines", "optimization"]);
+    });
+
+    it("should leave out the papers deleted elsewhere while the Remove tags dialog is open, and change nothing on Esc", async function () {
+        await open(1440);
+        // a paper without tags: nothing to remove
+        await page.click(`${row(RSC)} .m-select`);
+        await page.click('[data-bulk="untag"]');
+        expect(await toast()).toBe("No tags on 1 paper");
+        expect(await page.$eval("#o-dialog", (el) => el.open)).toBe(false);
+        await page.click(`${row(RSC)} .m-select`);
+        // Esc: closed, nothing written
+        await page.click(`${row(CG)} .m-select`);
+        await page.click(`${row(JMLR)} .m-select`);
+        const before = (await stored()).papersRevision;
+        await page.click('[data-bulk="untag"]');
+        await page.waitForSelector("#o-dialog[open] .m-untag");
+        // 3 tags: no filter, the focus on the first tag
+        expect(await page.$("#o-dialog .m-tagfilter")).toBeNull();
+        await page.waitForFunction(() => document.activeElement.value === "gan");
+        await page.keyboard.press("Space");
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.getElementById("o-dialog").open);
+        expect((await stored()).papersRevision).toBe(before);
+        // JMLR deleted elsewhere while the dialog is open: left out, not re-created
+        await page.click('[data-bulk="untag"]');
+        await page.waitForSelector("#o-dialog[open] .m-untag");
+        await page.click('#o-dialog input[value="optimization"]');
+        await page.click('#o-dialog input[value="gan"]');
+        await page.evaluate(
+            (id) =>
+                new Promise((resolve) =>
+                    chrome.storage.local.get("papers", ({ papers }) => {
+                        delete papers[id];
+                        chrome.storage.local.set({ papers }, resolve);
+                    }),
+                ),
+            JMLR,
+        );
+        await sleep(200);
+        await page.click('#o-dialog-foot [value="remove"]');
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#popup-feedback-copied span").textContent ===
+                "Removed 2 tags from 1 paper",
+        );
+        const { papers } = await stored();
+        expect(papers[JMLR]).toBeUndefined();
+        expect(papers[CG].tags).toEqual(["vision"]);
+        expect(await rowIds()).toEqual([RSC, CG]);
+    });
 });

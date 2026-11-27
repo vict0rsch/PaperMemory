@@ -371,7 +371,7 @@ The single domain entity. It is a plain object validated (and defaulted) by
 | `favorite`, `favoriteDate`         | bool/string   | Starring                                              |
 | `count`, `addDate`, `lastOpenDate` | number/string | Visit tracking + sort keys                            |
 | `extras`                           | object        | Optional per-source overflow                          |
-| `provenance`                       | object        | Optional, Agent access: which client added the paper, why, when (hashes only, never the keys); released once the user opens or edits the paper (a page's `visit`, `merge`, `patch` or `addTags`; not the pipeline's enrichment `patch`, an agent's own writes or a `retag`): the client's name, reason, dates and Project label stay, with `releasedAt`, and the client id and hashes go. A page operation never writes it |
+| `provenance`                       | object        | Optional, Agent access: which client added the paper, why, when (hashes only, never the keys); released once the user opens or edits the paper (a page's `visit`, `merge`, `patch`, `addTags` or `removeTags`; not the pipeline's enrichment `patch`, an agent's own writes or a `retag`): the client's name, reason, dates and Project label stay, with `releasedAt`, and the client id and hashes go. A page operation never writes it |
 | `projectHashes`                    | string[]      | Optional, Agent access: hashes of the Projects the paper belongs to |
 
 ### Storage layout (`chrome.storage.local`)
@@ -494,10 +494,11 @@ HuggingFace pages.
   in a tab: tag sidebar, sortable table, detail pane (a drawer from 900 to 1200px), bulk
   select; below 900px the popup's rows. It reuses the popup's search, rows, edit form and
   handlers (`memory.js` renders its table through `setListRenderer`). Writes go through the
-  background queue (bulk actions as one `batch`; bulk "Add tag" uses the `addTags`
-  operation, which reads the stored tags). Views follow `chrome.storage` changes
-  (`onPapersChange`), held while an edit form, a dialog or a bulk action is in progress;
-  no periodic reload. Sync status comes from `sync.js` as a `pm-sync-status` DOM event.
+  background queue (bulk actions as one `batch`; bulk "Add tag" and "Remove tags" use the
+  `addTags` and `removeTags` operations, which read the stored tags). Views follow
+  `chrome.storage` changes (`onPapersChange`), held while an edit form, a dialog or a bulk
+  action is in progress; no periodic reload. Sync status comes from `sync.js` as a
+  `pm-sync-status` DOM event.
 - **options** — preferences, custom PDF-title function, auto-tag rules, JSON/BibTeX
   import & export (the import from URLs also takes DOIs, resolved to their pages as for an
   agent's add), sync configuration. The sources picker (`ignoreSources`) is shared with the
@@ -578,10 +579,11 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
   add's writes are the pipeline's `merge` / `visit` (carrying the agent fields) and `patch`;
   for a paper already stored, only that first write, which attaches it; then, for a paper
   the add created, an `agent` operation appends `Added by <client>: <reason>` to its note.
-  A page's `visit`, `merge`, `patch` or `addTags` (the user opening or editing a paper)
-  releases the paper's Provenance (`releasedAt`, without the client id and hashes); the
-  enrichment `patch`, the agent's own operations and `retag` keep it as it is. The queue
-  ignores `provenance` in a page's fields and papers, so no page sets or un-releases one.
+  A page's `visit`, `merge`, `patch`, `addTags` or `removeTags` (the user opening or editing
+  a paper) releases the paper's Provenance (`releasedAt`, without the client id and
+  hashes); the enrichment `patch`, the agent's own operations and `retag` keep it as it is.
+  The queue ignores `provenance` in a page's fields and papers, so no page sets or
+  un-releases one.
 - **Pattern mutual exclusion** across sources is a hard invariant (test-enforced).
 - **No top-level use of `functions.js` exports inside source modules** (TDZ — see
   the `base.js` constraint above).
