@@ -330,7 +330,7 @@ PaperMemory's tools ask agents to search your Memory first, so that they do not 
 
 Its note ends with a line that says which agent added it, and why: `Added by Claude Code: it is the Transformer paper we compare against.` A small robot icon marks it in your Memory and in the popup's paper view: point at it to see which agent added it, for which project and when, for example "Added by Claude Code for project Protein LM survey on 26 Nov 2026". The icon fades once you open or edit the paper.
 
-To list the papers agents added, open the full-page Memory and click **Added by an agent** in its side bar, or **Not reviewed yet** under it for those you have not opened or edited since. Both combine with the tag list and the search. In the popup, type `t:review` in the Memory's search field and press ++tab++. Remove the `review` tag when you have looked at a paper.
+To list the papers agents added, open the full-page Memory and click **Added by an agent** in its side bar, or **Not reviewed yet** under it for those you have not opened or edited since. Both combine with the tag list and the search. In the popup, type `t:review` in the Memory's search field and press ++tab++. Remove the `review` tag when you have looked at a paper. To do it for several papers at once, select them in the full-page Memory (their checkbox, or ++space++), click **Remove tags…**, check `review` and click **Remove 1 tag**. Removing a tag is an edit: these papers become yours (see [Deleting papers](#deleting-papers)) and leave **Not reviewed yet**.
 
 If the paper was already in your Memory, PaperMemory does not make a copy. It adds the agent's tags, `review` and the project's tag to your paper, and keeps its note (without an `Added by` line) and details.
 

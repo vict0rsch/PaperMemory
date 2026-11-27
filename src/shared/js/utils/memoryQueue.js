@@ -139,10 +139,10 @@ const addAgentFields = (paper, { tags, projectHash, provenance }, created) => {
 };
 
 /**
- * The user opened or edited the paper (a page's visit, merge, patch or added tags): it is
- * theirs now, no agent's Own addition, which its agent could delete (it can still flag it).
- * Its Provenance stays as a record of who added it, when and why, released: without the
- * hashes that made it an Own addition, with the time it was first released. Not for an
+ * The user opened or edited the paper (a page's visit, merge, patch, tags added or removed):
+ * it is theirs now, no agent's Own addition, which its agent could delete (it can still flag
+ * it). Its Provenance stays as a record of who added it, when and why, released: without
+ * the hashes that made it an Own addition, with the time it was first released. Not for an
  * agent's own writes, nor for the pipeline's publication fields (`enrichment`).
  */
 const releaseProvenance = (paper) => {
@@ -330,6 +330,17 @@ const apply = async (memory, op, ctx) => {
             const tags = [...new Set([...(paper.tags ?? []), ...op.tags])].sort();
             if (tags.join("\n") === (paper.tags ?? []).join("\n"))
                 return keep({ paper });
+            paper.tags = tags;
+            releaseProvenance(paper); // the user's edit
+            return done({ paper });
+        }
+        case "removeTags": {
+            // tags removed from a paper's own (fullMemory's bulk "Remove tags"): read here,
+            // never from a page's copy
+            if (!isPaperId(op.id) || !papers[op.id]) return keep({ missing: true });
+            const paper = papers[op.id];
+            const tags = (paper.tags ?? []).filter((t) => !op.tags.includes(t));
+            if (tags.length === (paper.tags ?? []).length) return keep({ paper });
             paper.tags = tags;
             releaseProvenance(paper); // the user's edit
             return done({ paper });

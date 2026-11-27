@@ -449,11 +449,15 @@ th[aria-sort="ascending"] .m-sort .pm-i {
     display: none !important;
 }
 
+/* its buttons wrap onto a second line when the column is narrower than they are */
 .m-bulk {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: center;
     gap: 2px;
     align-self: center;
+    max-width: 100%;
     padding: 5px 6px 5px 14px;
     border: 1px solid var(--pm-border-strong);
     border-radius: var(--pm-r-xl);
@@ -658,6 +662,44 @@ th[aria-sort="ascending"] .m-sort .pm-i {
 }
 .o-dialog-body .m-addtags + p {
     margin-top: var(--pm-s-2);
+    color: var(--pm-text-3);
+    font-size: var(--pm-fs-sm);
+}
+/* "Remove tags…": a checkbox per tag, with its count; the list scrolls, not the dialog */
+.m-untag .m-tagfilter {
+    margin-bottom: var(--pm-s-2);
+}
+.m-untag-list {
+    max-height: min(340px, 50vh);
+    margin: 0 -6px;
+    padding: 0 6px;
+    overflow-y: auto;
+}
+.m-untag-row {
+    display: flex;
+    align-items: center;
+    gap: var(--pm-s-2);
+    min-height: 30px;
+    padding: 2px 8px;
+    border-radius: var(--pm-r-md);
+    color: var(--pm-text);
+    cursor: pointer;
+}
+.m-untag-row:hover {
+    background: var(--pm-surface-2);
+}
+.m-untag-row span:first-of-type {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.m-untag-row .pm-count {
+    margin-left: auto;
+}
+.m-untag .m-untag-proj .pm-label-caps {
+    margin: var(--pm-s-3) 8px 2px;
+}
+.m-untag .m-untag-hint {
+    margin: 0 8px 4px;
     color: var(--pm-text-3);
     font-size: var(--pm-fs-sm);
 }

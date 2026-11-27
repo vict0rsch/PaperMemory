@@ -552,6 +552,110 @@ const askTags = async (n) => {
     return field.getTags();
 };
 
+/** Project tags (CONTEXT.md): `proj-` is theirs (agentOps.js projectTag) */
+const isProjectTag = (tag) => tag.startsWith("proj-");
+
+/**
+ * "Remove tags…": the selected papers' tags, each with how many of them have it (most first,
+ * then A to Z), Project tags in a group of their own below; none checked; a filter above
+ * more than 8 tags. Remove is disabled until a tag is checked and says how many.
+ * @param {Map<string, number>} counts tag -> how many of the papers have it
+ * @param {number} n The papers selected
+ * @returns {Promise<string[]>} The tags checked; none when cancelled
+ */
+const askRemoveTags = async (counts, n) => {
+    // tags are the user's or an agent's text: only ever set as text
+    const make = (tag, className, ...children) => {
+        const el = document.createElement(tag);
+        el.className = className;
+        el.append(...children);
+        return el;
+    };
+    const group = (label, tags) => {
+        const rows = tags.map((tag) => {
+            const check = make("input", "pm-check");
+            check.type = "checkbox";
+            check.value = tag;
+            const name = make("span", "", tag);
+            const count = make("span", "pm-count", `${counts.get(tag)}/${n}`);
+            return make("label", "m-untag-row", check, name, " ", count);
+        });
+        const box = make("div", "m-untag-group", ...rows);
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", label);
+        return box;
+    };
+    const tags = [...counts.keys()].sort(
+        (a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b),
+    );
+    const own = tags.filter((t) => !isProjectTag(t));
+    const projects = tags.filter(isProjectTag);
+    const list = make("div", "m-untag-list");
+    if (own.length) list.append(group("Tags", own));
+    if (projects.length)
+        list.append(
+            make(
+                "div",
+                "m-untag-proj",
+                make("p", "pm-label-caps", "Project tags"),
+                make(
+                    "p",
+                    "m-untag-hint",
+                    "Removing one only removes the tag: the papers stay in the agent's project.",
+                ),
+                group("Project tags", projects),
+            ),
+        );
+    const none = make("p", "m-tag-none", "No tag matches");
+    none.hidden = true;
+    const root = make("div", "m-untag", list, none);
+    let filter = null;
+    if (tags.length > 8) {
+        filter = make("input", "");
+        filter.type = "text";
+        filter.placeholder = "Filter tags";
+        filter.autocomplete = "off";
+        filter.spellcheck = false;
+        filter.setAttribute("aria-label", "Filter tags");
+        const field = make("label", "pm-field m-tagfilter");
+        field.innerHTML = icon("search");
+        field.append(filter);
+        root.prepend(field);
+        filter.addEventListener("input", () => {
+            const q = filter.value.trim().toLowerCase();
+            const rows = [...list.querySelectorAll(".m-untag-row")];
+            for (const row of rows) {
+                const tag = row.querySelector("input").value;
+                row.hidden = !tag.toLowerCase().includes(q);
+            }
+            const section = list.querySelector(".m-untag-proj");
+            if (section)
+                section.hidden = !section.querySelector(".m-untag-row:not([hidden])");
+            none.hidden = rows.some((row) => !row.hidden);
+        });
+    }
+    // ↵ in the filter or on a tag does not close the dialog (the form's first button, Cancel,
+    // would take it)
+    root.addEventListener("keydown", (e) => e.key === "Enter" && e.preventDefault());
+    const answer = askDialog({
+        title: `Remove tags from ${plural(n, "paper")}`,
+        body: [root],
+        actions: [{ label: "Remove tags", value: "remove", kind: "primary" }],
+    });
+    const checked = () =>
+        [...list.querySelectorAll("input:checked")].map((c) => c.value);
+    const remove = $("o-dialog-foot").querySelector('[value="remove"]');
+    const update = () => {
+        const k = checked().length;
+        remove.disabled = !k;
+        remove.textContent = k ? `Remove ${plural(k, "tag")}` : "Remove tags";
+    };
+    update();
+    list.addEventListener("change", update);
+    setTimeout(() => (filter ?? list.querySelector("input"))?.focus());
+    return (await answer) === "remove" ? checked() : [];
+};
+
 /** What deletePaperInStorage removes besides the Memory, for papers deleted in bulk */
 const forgetDeleted = async (papers) => {
     for (const paper of papers.filter(Boolean)) {
@@ -562,7 +666,7 @@ const forgetDeleted = async (papers) => {
 
 /**
  * The bulk bar's actions, on the selected papers. A write is one queued operation (batch).
- * @param {string} action tag | fav | copy | export | delete | clear
+ * @param {string} action tag | untag | fav | copy | export | delete | clear
  */
 const bulk = async (action) => {
     const ids = [...ui.selected].filter((id) => state.papers[id]);
@@ -613,6 +717,23 @@ const bulk = async (action) => {
             showToast(
                 `${plural(tags.length, "tag")} added to ${plural(live.length, "paper")}`,
             );
+        } else if (action === "untag") {
+            const counts = new Map();
+            for (const id of ids)
+                for (const t of state.papers[id].tags ?? [])
+                    counts.set(t, (counts.get(t) ?? 0) + 1);
+            if (!counts.size) return showToast(`No tags on ${plural(n, "paper")}`);
+            const tags = new Set(await askRemoveTags(counts, n));
+            // papers deleted elsewhere while the dialog was open are left out, and so are
+            // those with none of the tags
+            const live = ids.filter((id) =>
+                state.papers[id]?.tags?.some((t) => tags.has(t)),
+            );
+            if (!live.length) return;
+            const ops = live.map((id) => ({ op: "removeTags", id, tags: [...tags] }));
+            if (!saved(await memoryOp({ op: "batch", ops }))) return;
+            const removed = tags.size === 1 ? [...tags][0] : plural(tags.size, "tag");
+            showToast(`Removed ${removed} from ${plural(live.length, "paper")}`);
         } else if (action === "delete") {
             const ok = await confirmDialog({
                 title: n === 1 ? "Delete 1 paper?" : `Delete ${n} papers?`,
