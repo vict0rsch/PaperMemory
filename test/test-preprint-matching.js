@@ -23,6 +23,8 @@ const {
     findPublished,
     publishedFields,
     isUnpublished,
+    PUBLISHED_SERVICES,
+    FIND_TIMEOUT,
 } = PMUtils.preprintMatching;
 const { bibtexToObject } = PMUtils.bibtexParser;
 const recorded = readJSON(`${root}/test/data/preprint-matching.json`).responses;
@@ -763,7 +765,46 @@ describe("Preprint matching sources (recorded answers)", function () {
             expect(found.match.venue).toBe("ICML");
         });
 
-        it("writes what the options page's Accept writes: a note and a DOI only where there is none, the year when it differs", function () {
+        it("gives a paper FIND_TIMEOUT in all: the service being asked then, and those left, failed", async function () {
+            expect(FIND_TIMEOUT).toBe(30000);
+            // a service that never answers (its own deadline is not reached here)
+            globalThis.fetch = async (url) => {
+                requests.push(url);
+                return new Promise(() => {});
+            };
+            const started = Date.now();
+            const paper = preprint("Some title", "2020");
+            const result = await findPublished(paper, onProvider, { timeout: 200 });
+            expect(Date.now() - started).toBeLessThan(2000);
+            expect(result).toEqual({ failed: PUBLISHED_SERVICES });
+            expect(asked).toEqual(["dblp.org"]);
+            expect(requests).toHaveLength(1);
+        });
+
+        it("asks no other service once stopped (the one asked is awaited), and says so", async function () {
+            services();
+            const stopper = new AbortController();
+            const result = await findPublished(
+                preprint("Some title", "2020"),
+                (name) => {
+                    asked.push(name);
+                    stopper.abort();
+                },
+                { signal: stopper.signal },
+            );
+            expect(result).toEqual({ failed: [], stopped: true });
+            expect(asked).toEqual(["dblp.org"]);
+            expect(requests).toHaveLength(1);
+            // stopped before it starts: nothing asked
+            expect(
+                await findPublished(preprint("Some title", "2020"), onProvider, {
+                    signal: stopper.signal,
+                }),
+            ).toEqual({ failed: [], stopped: true });
+            expect(requests).toHaveLength(1);
+        });
+
+        it("writes what accepting a published version writes: a note and a DOI only where there is none, the year when it differs", function () {
             const match = {
                 venue: "NeurIPS",
                 venueFull: "Neural Information Processing Systems",

@@ -1,7 +1,8 @@
 // fullMemory (the Memory in a tab): the table and its sort headers, tag clicks, bulk select
 // and bulk actions through the background queue, the details drawer (900 to 1200px), the
-// popup's rows below 900px, the live refresh (selection kept, held while editing), and the
-// papers agents added (badge, sidebar filter).
+// popup's rows below 900px, the live refresh (selection kept, held while editing), the
+// papers agents added (badge, sidebar filter, Agent section, Mark as reviewed), and the
+// published versions of unpublished papers (Find published version(s), Unpublished filter).
 
 import { expect } from "expect";
 import { basename } from "node:path";
@@ -1192,17 +1193,19 @@ describe("Test PaperMemory fullMemory page", function () {
     };
     /**
      * Every http(s) request of the page is answered here: by host, `answers` (an answer, or
-     * a function that gets the request), else no match
-     * @returns {Promise<string[]>} The hosts asked, in order
+     * a function that gets the request), else `recorded` (by URL), else no match
+     * @returns {Promise<string[]>} The URLs asked, in order
      */
-    const answerServices = async (answers) => {
+    const answerServices = async (answers, recorded = {}) => {
         const asked = [];
         await page.setRequestInterception(true);
         page.on("request", (r) => {
             if (!/^https?:/.test(r.url())) return r.continue();
             const host = new URL(r.url()).host;
-            asked.push(host);
-            const answer = answers[host] ?? NO_MATCH[host] ?? { status: 404, body: "" };
+            asked.push(r.url());
+            const answer = answers[host] ??
+                recorded[r.url()] ??
+                NO_MATCH[host] ?? { status: 404, body: "" };
             if (typeof answer === "function") return answer(r);
             r.respond({
                 status: answer.status,
@@ -1271,7 +1274,7 @@ describe("Test PaperMemory fullMemory page", function () {
                 "ICCV 2017 · via dblp.org",
         );
         // the first service that finds it wins
-        expect(asked).toEqual(["sparql.dblp.org"]);
+        expect(asked.map((url) => new URL(url).host)).toEqual(["sparql.dblp.org"]);
         // kept for its paper while another is shown
         await page.click(`${row(RSC)} .m-t`);
         expect(await pubStatus()).toBe(null);
@@ -1394,5 +1397,348 @@ describe("Test PaperMemory fullMemory page", function () {
         await page.click("#m-unpublished");
         expect(await filters()).toEqual([]);
         expect(await sidebar()).toEqual(["true All papers3", "false Unpublished2"]);
+    });
+
+    // Find published versions (the Unpublished filter's run): the services answer what they
+    // answered when recorded (test-preprint-matching.js), else no match
+    const RECORDED = readJSON(`${root}/test/data/preprint-matching.json`).responses;
+    const ATTENTION = "Arxiv-1706.03762";
+    const BIORXIV = "BioRxiv-460147";
+    /** A preprint as stored (no venue, note or DOI; arXiv BibTeX), last opened `opened` */
+    const preprintOf = (id, title, year, opened) => {
+        const p = structuredClone(testData[CG]);
+        return {
+            ...p,
+            id,
+            title,
+            year,
+            venue: "",
+            note: "",
+            doi: "",
+            tags: [],
+            lastOpenDate: opened,
+            bibtex: `@article{${id.toLowerCase()},\n  title = {${title}},\n  author = {${p.author}},\n  year = {${year}},\n  journal = {arXiv preprint}\n}`,
+        };
+    };
+    /** The test Memory (each paper with a venue) and two preprints, ATTENTION an agent's */
+    const withPreprints = () => ({
+        ...structuredClone(testData),
+        [ATTENTION]: {
+            ...preprintOf(
+                ATTENTION,
+                "Attention Is All You Need",
+                "2017",
+                "2026-11-20T10:00:00.000Z",
+            ),
+            provenance: AGENT,
+        },
+        [BIORXIV]: preprintOf(
+            BIORXIV,
+            "Comprehensive integration of single cell data",
+            "2018",
+            "2026-11-20T09:00:00.000Z",
+        ),
+    });
+    /** The run's panel: its head, its line and buttons, its proposals (title → venue via) */
+    const runPanel = () =>
+        page.evaluate(() => {
+            const $ = (id) => document.getElementById(id);
+            const shown = (id) => !$(id).hidden;
+            const run = shown("m-pubrun-run");
+            return {
+                shown: shown("m-pubrun"),
+                head: shown("m-pubrun-head")
+                    ? [
+                          $("m-pubrun-title").textContent,
+                          $("m-pubrun-start").textContent.trim(),
+                          $("m-pubrun-start").disabled,
+                      ]
+                    : null,
+                line: run ? $("m-pubrun-status").textContent : null,
+                buttons: run
+                    ? ["m-pubrun-stop", "m-pubrun-accept-all", "m-pubrun-close"].filter(
+                          shown,
+                      )
+                    : [],
+                proposals: [...document.querySelectorAll(".m-pubrun-row")].map((row) =>
+                    [...row.querySelectorAll("span:not(.pm-spacer)")].map(
+                        (s) => s.textContent,
+                    ),
+                ),
+            };
+        });
+    /** The run is over: its Close button is shown */
+    const runOver = () =>
+        page.waitForFunction(() => !document.getElementById("m-pubrun-close").hidden, {
+            timeout: 30000,
+        });
+    const proposal = (id, act) =>
+        page.click(`.m-pubrun-row[data-id="${id}"] [data-pub="${act}"]`);
+    const noProposal = (id) =>
+        page.waitForFunction(
+            (id) => !document.querySelector(`.m-pubrun-row[data-id="${id}"]`),
+            {},
+            id,
+        );
+    const answered = (r, { status, body }) =>
+        r.respond({
+            status,
+            contentType: "application/json",
+            body: JSON.stringify(body),
+        });
+
+    it("should find the published versions of the unpublished papers listed, one after the other, and accept or skip each (an agent's paper stays unreviewed)", async function () {
+        this.timeout(90000);
+        await open(1440, withPreprints());
+        const asked = await answerServices({}, RECORDED);
+        // only with the Unpublished filter
+        expect((await runPanel()).shown).toBe(false);
+        await page.click("#m-unpublished");
+        expect(await runPanel()).toEqual({
+            shown: true,
+            head: ["Unpublished preprints · 2", "Find published versions", false],
+            line: null,
+            buttons: [],
+            proposals: [],
+        });
+        await page.click("#m-pubrun-start");
+        await runOver();
+        expect(await runPanel()).toEqual({
+            shown: true,
+            head: ["Unpublished preprints · 2", "Find published versions", false],
+            line: "Checked 2 · 2 found",
+            buttons: ["m-pubrun-accept-all", "m-pubrun-close"],
+            proposals: [
+                ["Attention Is All You Need", "→", "NeurIPS 2017", "via dblp.org"],
+                [
+                    "Comprehensive integration of single cell data",
+                    "→",
+                    "Cell 2019",
+                    "via openalex.org",
+                ],
+            ],
+        });
+        // one paper after the other, each until a service finds it (never Google Scholar)
+        expect(asked.map((url) => new URL(url).host)).toEqual([
+            "sparql.dblp.org",
+            "sparql.dblp.org",
+            "api.crossref.org",
+            "api.semanticscholar.org",
+            "api.openalex.org",
+        ]);
+        // the pane shows what the run found for its paper
+        await page.click(`${row(ATTENTION)} .m-t`);
+        expect(await page.$eval("#m-detail .m-pub span", (el) => el.textContent)).toBe(
+            "NeurIPS 2017 · via dblp.org",
+        );
+        await recordOps();
+        await proposal(ATTENTION, "accept");
+        await noProposal(ATTENTION);
+        const accepted = (await stored()).papers[ATTENTION];
+        expect(accepted.venue).toBe("NeurIPS");
+        expect(accepted.note).toBe("Accepted @ NeurIPS 2017 -- [dblp.org]");
+        expect(accepted.bibtex).toMatch(/^@inproceedings\{arxiv-1706\.03762,/);
+        expect(accepted.bibtex).toMatch(/booktitle\s*=\s*\{NeurIPS\}/);
+        expect(accepted.bibtex).not.toMatch(/arXiv preprint/);
+        // publication fields are no review: still the agent's, not reviewed
+        expect(accepted.provenance).toEqual(AGENT);
+        const ops = await page.evaluate(() => window.__ops);
+        expect(ops).toHaveLength(1);
+        expect(ops[0]).toMatchObject({
+            op: "patch",
+            id: ATTENTION,
+            ifEmpty: ["note", "doi"],
+            enrichment: true,
+        });
+        // Skip: nothing written
+        const before = (await stored()).papersRevision;
+        await proposal(BIORXIV, "skip");
+        expect((await runPanel()).proposals).toEqual([]);
+        expect((await stored()).papersRevision).toBe(before);
+        expect((await stored()).papers[BIORXIV].venue).toBe("");
+        // a second run: BIORXIV is the paper left
+        await page.waitForFunction(
+            () =>
+                document.getElementById("m-pubrun-title").textContent ===
+                "Unpublished preprints · 1",
+        );
+        await page.click("#m-pubrun-start");
+        await runOver();
+        expect((await runPanel()).line).toBe("Checked 1 · 1 found");
+        await proposal(BIORXIV, "accept");
+        await noProposal(BIORXIV);
+        const after = (await stored()).papers[BIORXIV];
+        expect(after.venue).toBe("Cell");
+        expect(after.doi).toBe("10.1016/j.cell.2019.05.031");
+        // the publication's year, in the same save; the citation key is kept
+        expect(after.year).toBe("2019");
+        expect(after.note).toBe("Accepted @ Cell (2019) -- [openalex.org]");
+        expect(after.bibtex).toMatch(/^@article\{biorxiv-460147,/);
+        expect(after.bibtex).toMatch(/journal\s*=\s*\{Cell\}/);
+        // every paper has a venue: nothing left to check
+        await page.waitForFunction(
+            () =>
+                document.getElementById("m-pubrun-title").textContent ===
+                "Unpublished preprints · 0",
+        );
+        expect((await runPanel()).head).toEqual([
+            "Unpublished preprints · 0",
+            "Find published versions",
+            true,
+        ]);
+    });
+
+    it("should check only the selected papers among those listed, and drop a proposal the pane applied", async function () {
+        await open(1440, withPreprints());
+        const asked = await answerServices({}, RECORDED);
+        await page.click("#m-unpublished");
+        await page.click(`${row(BIORXIV)} .m-select`);
+        expect((await runPanel()).head).toEqual([
+            "Unpublished preprints · 2",
+            "Find published versions (1 selected)",
+            false,
+        ]);
+        await page.click("#m-pubrun-start");
+        await runOver();
+        const panel = await runPanel();
+        expect(panel.line).toBe("Checked 1 · 1 found");
+        expect(panel.proposals.map(([title]) => title)).toEqual([
+            "Comprehensive integration of single cell data",
+        ]);
+        // ATTENTION was not asked about
+        expect(
+            asked.some((url) =>
+                decodeURIComponent(url).toLowerCase().includes("attention"),
+            ),
+        ).toBe(false);
+        // the pane's Apply gives BIORXIV its venue: its proposal goes
+        await page.click(`${row(BIORXIV)} .m-t`);
+        await page.click('#m-detail [data-act="apply"]');
+        await noProposal(BIORXIV);
+        expect((await stored()).papers[BIORXIV].venue).toBe("Cell");
+        expect((await runPanel()).buttons).toEqual(["m-pubrun-close"]);
+    });
+
+    it("should say where a run is, share a paper the pane is checking, and stop once the service being asked answers", async function () {
+        await open(1440, withPreprints());
+        const held = [];
+        const asked = await answerServices({ "sparql.dblp.org": (r) => held.push(r) });
+        const status = () => page.$eval("#m-pubrun-status", (el) => el.textContent);
+        // the pane checks ATTENTION first: its DBLP request waits
+        await page.click(`${row(ATTENTION)} .m-t`);
+        await page.click('#m-detail [data-act="find"]');
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#m-detail .m-pub")?.textContent ===
+                "Checking dblp.org…",
+        );
+        await page.click("#m-unpublished");
+        await page.click("#m-pubrun-start");
+        // the run's first paper: ATTENTION, its search shared, no second request
+        expect(await status()).toBe(
+            "Checking 1 / 2 · dblp.org · “Attention Is All You Need”",
+        );
+        expect((await runPanel()).buttons).toEqual(["m-pubrun-stop"]);
+        // one run at a time
+        expect((await runPanel()).head[2]).toBe(true);
+        expect(held).toHaveLength(1);
+        // no match there: the other services, then BIORXIV
+        answered(held[0], NO_MATCH["sparql.dblp.org"]);
+        await page.waitForFunction(() =>
+            document
+                .getElementById("m-pubrun-status")
+                .textContent.startsWith("Checking 2 / 2"),
+        );
+        for (let i = 0; i < 50 && held.length < 2; i++) await sleep(100);
+        expect(held).toHaveLength(2);
+        expect(await status()).toBe(
+            "Checking 2 / 2 · dblp.org · “Comprehensive integration of single cell data”",
+        );
+        await page.click("#m-pubrun-stop");
+        expect(await page.$eval("#m-pubrun-stop", (b) => b.disabled)).toBe(true);
+        answered(held[1], NO_MATCH["sparql.dblp.org"]);
+        await runOver();
+        expect(await status()).toBe("Stopped · Checked 1 of 2 · 0 found");
+        // after Stop, nothing else was asked about BIORXIV
+        expect(
+            asked
+                .filter((url) =>
+                    decodeURIComponent(url).toLowerCase().includes("comprehensive"),
+                )
+                .map((url) => new URL(url).host),
+        ).toEqual(["sparql.dblp.org"]);
+        // ATTENTION's search (the pane's) went on to its end
+        expect(await pubStatus()).toBe("No published version found");
+        expect((await runPanel()).head[2]).toBe(false);
+    });
+
+    it("should stop by itself when every service fails for 3 papers in a row", async function () {
+        const data = structuredClone(testData);
+        for (const id of [CG, JMLR, RSC]) data[id].venue = "";
+        // a fourth unpublished paper, checked last (opened last)
+        data["Arxiv-2101.00001"] = {
+            ...structuredClone(testData[CG]),
+            id: "Arxiv-2101.00001",
+            title: "A fourth paper",
+            venue: "",
+            lastOpenDate: "2020-01-01T00:00:00.000Z",
+        };
+        await open(1440, data);
+        const failing = { status: 503, body: "" };
+        const asked = await answerServices({
+            "sparql.dblp.org": failing,
+            "api.crossref.org": failing,
+            "api.semanticscholar.org": failing,
+            "api.openalex.org": failing,
+        });
+        await page.click("#m-unpublished");
+        expect((await runPanel()).head[0]).toBe("Unpublished preprints · 4");
+        await page.click("#m-pubrun-start");
+        await runOver();
+        expect((await runPanel()).line).toBe(
+            "Stopped: dblp.org, crossref.org, semanticscholar.org, openalex.org are not answering — try again later",
+        );
+        // three papers, each service once each: the fourth was never asked about
+        expect(asked).toHaveLength(12);
+        expect(
+            asked.some((url) =>
+                decodeURIComponent(url).toLowerCase().includes("fourth"),
+            ),
+        ).toBe(false);
+    });
+
+    it("should accept every proposal in one queued operation, and keep the run's line until it is closed", async function () {
+        await open(1440, withPreprints());
+        await answerServices({}, RECORDED);
+        await page.click("#m-unpublished");
+        await page.click("#m-pubrun-start");
+        await runOver();
+        const before = (await stored()).papersRevision;
+        await recordOps();
+        await page.click("#m-pubrun-accept-all");
+        await page.waitForFunction(() => !document.querySelector(".m-pubrun-row"));
+        const { papers, papersRevision } = await stored();
+        expect(papersRevision).toBe(before + 1); // one write: a single batch
+        expect(papers[ATTENTION].venue).toBe("NeurIPS");
+        expect(papers[BIORXIV].venue).toBe("Cell");
+        // publication fields are no review: still the agent's, not reviewed
+        expect(papers[ATTENTION].provenance).toEqual(AGENT);
+        const ops = await page.evaluate(() => window.__ops);
+        expect(ops).toHaveLength(1);
+        expect(ops[0].op).toBe("batch");
+        expect(ops[0].ops.map((o) => [o.op, o.id, o.enrichment, o.ifEmpty])).toEqual([
+            ["patch", ATTENTION, true, ["note", "doi"]],
+            ["patch", BIORXIV, true, ["note", "doi"]],
+        ]);
+        expect((await runPanel()).buttons).toEqual(["m-pubrun-close"]);
+        // the filter left: the run's line stays, until closed
+        await page.click("#m-unpublished");
+        expect(await runPanel()).toMatchObject({
+            shown: true,
+            head: null,
+            line: "Checked 2 · 2 found",
+        });
+        await page.click("#m-pubrun-close");
+        expect((await runPanel()).shown).toBe(false);
     });
 });

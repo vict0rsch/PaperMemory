@@ -523,13 +523,7 @@ a.pm-btn:hover {
     white-space: nowrap;
 }
 
-/* ---------- preprint matching ---------- */
-.o-matching {
-    padding: 0 var(--pm-s-5) 14px;
-}
-.o-matching[hidden] {
-    display: none;
-}
+/* ---------- progress bar (import from URLs, BibMatcher) ---------- */
 .o-progress {
     height: 4px;
     overflow: hidden;
@@ -541,49 +535,6 @@ a.pm-btn:hover {
     height: 100%;
     background: var(--pm-ink);
     transition: width var(--pm-motion);
-}
-.o-matching-status {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px var(--pm-s-3);
-    margin-top: var(--pm-s-2);
-    color: var(--pm-text-2);
-    font-size: var(--pm-fs-base);
-}
-.o-matching-status > .o-muted {
-    flex-basis: 100%;
-}
-.o-updates:empty {
-    display: none;
-}
-.o-updates {
-    padding: 0 var(--pm-s-5) 14px;
-}
-.o-update {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--pm-s-4);
-    padding: var(--pm-s-3);
-    border: 1px solid var(--pm-border);
-    border-radius: var(--pm-r-lg);
-}
-.o-update + .o-update {
-    margin-top: var(--pm-s-2);
-}
-.o-update dl {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 2px var(--pm-s-3);
-    margin: 6px 0 0;
-    font-size: var(--pm-fs-base);
-}
-.o-update dt {
-    color: var(--pm-text-3);
-}
-.o-update dd {
-    margin: 0;
-    color: var(--pm-text);
-    overflow-wrap: anywhere;
 }
 
 /* ---------- import / export ---------- */

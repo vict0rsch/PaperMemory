@@ -632,172 +632,34 @@ describe("Options page", function () {
     });
 
     describe("Preprint matching", function () {
-        // the APIs answer what they answered when recorded (test-preprint-matching.js)
-        const recorded = readJSON(`${root}/test/data/preprint-matching.json`).responses;
-        let requests, onRequest;
-        const preprintOf = (id, title, year) => {
-            const p = structuredClone(papers["Arxiv-1703.10593"]);
-            return {
-                ...p,
-                id,
-                title,
-                year,
-                venue: "",
-                note: "",
-                doi: "",
-                tags: [],
-                bibtex: `@article{${id.toLowerCase()},\n  title = {${title}},\n  author = {${p.author}},\n  year = {${year}},\n  journal = {arXiv preprint}\n}`,
-            };
-        };
-        const ATTENTION = "Arxiv-1706.03762";
-        const BIORXIV = "BioRxiv-460147";
-        // an agent added ATTENTION (agentOps.js makeProvenance), the user has not reviewed it
-        const provenance = {
-            clientId: "client-1",
-            clientName: "Claude Code",
-            sessionHash: "s".repeat(64),
-            projectHash: "h".repeat(64),
-            projectLabel: "Survey",
-            addedAt: "2026-11-20T12:00:00.000Z",
-            reason: "The Transformer baseline",
-        };
-
-        beforeEach(async function () {
-            await storageSet({
-                papers: {
-                    ...papers,
-                    [ATTENTION]: {
-                        ...preprintOf(ATTENTION, "Attention Is All You Need", "2017"),
-                        provenance,
-                    },
-                    [BIORXIV]: preprintOf(
-                        BIORXIV,
-                        "Comprehensive integration of single cell data",
-                        "2018",
-                    ),
-                },
-            });
-            requests = [];
-            await page.setRequestInterception(true);
-            onRequest = (r) => {
-                const url = r.url();
-                if (!/^https?:/.test(url)) return r.continue();
-                requests.push(url);
-                const answer = recorded[url];
-                r.respond({
-                    status: answer?.status ?? 404,
-                    contentType: "application/json",
-                    body: answer ? JSON.stringify(answer.body) : "",
-                });
-            };
-            page.on("request", onRequest);
+        it("opens the Memory's unpublished papers, where their published versions are found", async function () {
             await openOptions("#preprint-matching");
-        });
-        afterEach(async function () {
-            page.off("request", onRequest);
-            await page.setRequestInterception(false);
-        });
-
-        const runCheck = async () => {
-            await page.click("#start-matching");
-            await page.waitForFunction(
-                () =>
-                    document
-                        .getElementById("matching-status")
-                        .textContent.startsWith("Done"),
-                { timeout: 20000 },
-            );
-        };
-        /** The button of the proposal for this title */
-        const proposalButton = (title, label) =>
-            page.evaluateHandle(
-                (title, label) =>
-                    [...document.querySelectorAll("#updates-to-confirm .o-update")]
-                        .find(
-                            (u) =>
-                                u.querySelector(".pm-row-label").textContent === title,
-                        )
-                        ?.querySelectorAll("button")[label === "Accept" ? 0 : 1],
-                title,
-                label,
-            );
-
-        it("saves an accepted publication (venue, note, BibTeX, DOI), leaves a skipped one", async function () {
-            expect(await page.$eval("#start-matching", (b) => b.textContent)).toBe(
-                "Check 2 preprints",
-            );
-            await runCheck();
-            const titles = await page.$$eval(
-                "#updates-to-confirm .o-update .pm-row-label",
-                (els) => els.map((e) => e.textContent).sort(),
-            );
-            expect(titles).toEqual([
-                "Attention Is All You Need",
-                "Comprehensive integration of single cell data",
+            expect(
+                await page.$eval("#preprint-matching .pm-row-label", (el) =>
+                    el.textContent.trim(),
+                ),
+            ).toBe("Find published versions of preprints");
+            const link = await page.$eval("#open-unpublished", (a) => [
+                a.getAttribute("href"),
+                a.target,
             ]);
-            // Unpaywall's search is gone (410): never asked
-            expect(requests.some((u) => u.includes("unpaywall"))).toBe(false);
-
-            await (await proposalButton("Attention Is All You Need", "Accept")).click();
-            await (
-                await proposalButton(
-                    "Comprehensive integration of single cell data",
-                    "Skip",
-                )
-            ).click();
-            await waitForStorage(
-                (id) =>
-                    new Promise((r) =>
-                        chrome.storage.local.get("papers", ({ papers }) =>
-                            r(papers[id].venue === "NeurIPS"),
-                        ),
-                    ),
-                ATTENTION,
+            expect(link).toEqual(["/fullMemory.html#unpublished", "_blank"]);
+            // the checking tool moved to the full Memory: no button, no proposals here
+            expect(await page.$("#start-matching")).toBeNull();
+            expect(await page.$("#updates-to-confirm")).toBeNull();
+            const opened = browser.waitForTarget((t) =>
+                t.url().endsWith("/fullMemory.html#unpublished"),
             );
-            const stored = await storageGet("papers");
-            expect(stored[ATTENTION].note).toBe(
-                "Accepted @ NeurIPS 2017 -- [dblp.org]",
-            );
-            expect(stored[ATTENTION].bibtex).toMatch(
-                /^@inproceedings\{arxiv-1706\.03762,/,
-            );
-            expect(stored[ATTENTION].bibtex).toMatch(/booktitle\s*=\s*\{NeurIPS\}/);
-            expect(stored[ATTENTION].bibtex).not.toMatch(/arXiv preprint/);
-            // publication fields are no review: the agent's paper is still not reviewed
-            expect(stored[ATTENTION].provenance).toEqual(provenance);
-            expect(stored[BIORXIV].venue).toBe(""); // skipped
-            expect(await page.$$("#updates-to-confirm .o-update")).toHaveLength(0);
-            await page.waitForFunction(
-                () =>
-                    document.getElementById("start-matching").textContent ===
-                    "Check 1 preprint",
-            );
-
-            // a second check works too (its progress line is back), and saves a DOI
-            await runCheck();
-            await (
-                await proposalButton(
-                    "Comprehensive integration of single cell data",
-                    "Accept",
-                )
-            ).click();
-            await waitForStorage(
-                (id) =>
-                    new Promise((r) =>
-                        chrome.storage.local.get("papers", ({ papers }) =>
-                            r(papers[id].venue === "Cell"),
-                        ),
-                    ),
-                BIORXIV,
-            );
-            const after = (await storageGet("papers"))[BIORXIV];
-            expect(after.doi).toBe("10.1016/j.cell.2019.05.031");
-            // the publication's year, in the same save; the citation key is kept
-            expect(after.year).toBe("2019");
-            expect(after.bibtex).toMatch(/^@article\{biorxiv-460147,/);
-            expect(after.note).toBe("Accepted @ Cell (2019) -- [openalex.org]");
-            expect(after.bibtex).toMatch(/journal\s*=\s*\{Cell\}/);
-            await noInContextRuns(page);
+            await page.click("#open-unpublished");
+            const memory = await (await opened).page();
+            try {
+                await memory.waitForFunction(() => window.__pmFullMemoryReady === true);
+                expect(
+                    await memory.evaluate(() => PMDebug.config.state.memoryFilters),
+                ).toEqual([{ type: "unpublished", value: "" }]);
+            } finally {
+                await memory.close();
+            }
         });
     });
 
@@ -2575,25 +2437,37 @@ describe("Options page: changes made after the background restarted are synced",
         expect(await page.$('.o-tagrow[data-tag="GAN"]')).toBe(null);
     });
 
-    it("an accepted preprint proposal is uploaded, and is still there when the page opens again", async function () {
-        await openOptions("#preprint-matching");
-        await stopServiceWorker();
-        await page.click("#start-matching");
-        await page.waitForFunction(
-            () =>
-                document
-                    .getElementById("matching-status")
-                    .textContent.startsWith("Done"),
-            { timeout: 20000 },
-        );
-        await page.click("#updates-to-confirm .o-update .pm-btn-primary");
-        await waitForUpload(
-            (gistPapers) => !!gistPapers["JMLR-2012_bergstra12a"].venue,
-        );
-        await openOptions("#preprint-matching");
-        expect((await storageGet("papers"))["JMLR-2012_bergstra12a"].venue).not.toBe(
-            "",
-        );
+    it("a published version accepted in the full Memory is uploaded, and is still there when the page opens again", async function () {
+        // the full Memory's Unpublished list (the options page's link): 900px and wider
+        const viewport = page.viewport();
+        await page.setViewport({ width: 1440, height: 900 });
+        const openMemory = async () => {
+            await page.goto("about:blank");
+            await page.goto(`${base}/fullMemory.html#unpublished`, {
+                waitUntil: "networkidle0",
+            });
+            await page.waitForFunction(() => window.__pmFullMemoryReady === true, {
+                timeout: 15000,
+            });
+        };
+        try {
+            await openMemory();
+            await stopServiceWorker();
+            await page.click("#m-pubrun-start");
+            await page.waitForSelector('.m-pubrun-row [data-pub="accept"]', {
+                timeout: 20000,
+            });
+            await page.click('.m-pubrun-row [data-pub="accept"]');
+            await waitForUpload(
+                (gistPapers) => !!gistPapers["JMLR-2012_bergstra12a"].venue,
+            );
+            await openMemory();
+            expect(
+                (await storageGet("papers"))["JMLR-2012_bergstra12a"].venue,
+            ).not.toBe("");
+        } finally {
+            await page.setViewport(viewport);
+        }
     });
 
     it("two quick changes: uploads run one at a time, the gist ends with the last Memory", async function () {
