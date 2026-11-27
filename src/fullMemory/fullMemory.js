@@ -27,6 +27,12 @@ import {
 import { memoryOp } from "@pmu/memoryQueue.js";
 import { formatVenue } from "@pmu/venues.js";
 import { addListener } from "@pmu/miniquery.js";
+import { cleanAgentText, cleanClientName } from "@pmu/agentOps.js";
+import {
+    findPublished,
+    isUnpublished,
+    publishedFields,
+} from "@pmu/preprintMatching.js";
 import {
     applyMemoryChanges,
     applyMemorySearch,
@@ -47,6 +53,7 @@ import {
     toggleSortMenu,
     toggleTagFilter,
     toggleTagPanel,
+    toggleUnpublishedFilter,
 } from "@pm/popup/js/memory.js";
 import {
     displayOnScroll,
@@ -72,6 +79,7 @@ import {
     getMemoryEmptyHTML,
     getPaperInfoHTML,
     labelAgentBadges,
+    shortDate,
     timeAgo,
 } from "@pm/popup/js/templates.js";
 import { showToast } from "@pm/popup/js/popup.js";
@@ -114,6 +122,8 @@ const rowOf = (id) =>
 /** The popup's handlers read the paper's id from their event's row */
 const ev = (id) => ({ target: { closest: () => ({ id: `memory-container--${id}` }) } });
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** An agent added it and the user has not reviewed it yet (Provenance not released) */
+const waitsForReview = (paper) => !!paper?.provenance && !paper.provenance.releasedAt;
 
 // ---------------------
 // -----  The table -----
@@ -338,9 +348,79 @@ const hasFile = (id) => {
     return !!file && (!!file.id || file.id === 0);
 };
 
+// Find published version (the pane's Info): each paper's search, kept here as the pane is
+// drawn again: {state: "checking", provider} | {state: "found", match, source} |
+// {state: "none"} | {state: "failed", failed: [services]}
+const publications = new Map();
+
+/**
+ * Info's header button and the search's status under it, for a paper with no venue yet
+ * @param {object} paper
+ * @returns {{button: string, status: string}} HTML, the services' text escaped
+ */
+const publicationHTML = (paper) => {
+    if (!isUnpublished(paper)) return { button: "", status: "" };
+    const found = publications.get(paper.id);
+    const checking = found?.state === "checking";
+    const button = `<button type="button" class="pm-quiet" data-act="find"${checking ? ' aria-disabled="true"' : ""}>${icon("search")}Find published version</button>`;
+    let status = "";
+    if (checking) status = `Checking ${escapeHtml(found.provider)}…`;
+    else if (found?.state === "found") {
+        const { match, source } = found;
+        const venue = formatVenue({
+            venue: match.venue,
+            venueFull: match.venueFull,
+            year: match.year || paper.year,
+        }).short;
+        status = `<span>${escapeHtml(venue)} · via ${escapeHtml(source)}</span>
+            <button type="button" class="pm-btn pm-btn-sm" data-act="apply">Apply</button>
+            <button type="button" class="pm-btn pm-btn-ghost pm-btn-sm" data-act="dismiss">Dismiss</button>`;
+    } else if (found?.state === "failed")
+        status = `Couldn’t reach ${escapeHtml(found.failed.join(", "))} — try again later`;
+    else if (found?.state === "none") status = "No published version found";
+    return {
+        button,
+        status: status && `<div class="m-pub" role="status">${status}</div>`,
+    };
+};
+
+/**
+ * The Agent section of a paper an agent added: who, for which Project, why, and whether
+ * the user reviewed it (Mark as reviewed, until then). The agent's texts are cleaned as
+ * PaperMemory shows them (agentOps.js), then escaped.
+ * @param {object} paper
+ * @returns {string} HTML, "" without Provenance
+ */
+const agentHTML = (paper) => {
+    if (!paper.provenance) return "";
+    const { clientName, projectLabel, reason, releasedAt } = paper.provenance;
+    const why = cleanAgentText(String(reason ?? ""));
+    const rows = [
+        ["Added by", cleanClientName(String(clientName ?? "")) || "an agent"],
+        ["Project", cleanClientName(String(projectLabel ?? ""))],
+        ["Why", why && `“${why}”`],
+        [
+            "Status",
+            releasedAt
+                ? `Reviewed ${shortDate(releasedAt)}`
+                : "Not reviewed · the agent can still delete it",
+        ],
+    ]
+        .filter(([, v]) => v)
+        .map(([k, v]) => `<dt>${k}</dt><dd>${escapeHtml(v)}</dd>`)
+        .join("");
+    const review = releasedAt
+        ? ""
+        : `<button type="button" class="pm-quiet" data-act="review" data-tip="The agent can no longer delete it">${icon("check")}Mark as reviewed</button>`;
+    return /*html*/ `
+        <div class="m-d-h"><h3 class="pm-section-title">Agent</h3>${review}</div>
+        <dl class="m-info">${rows}</dl>`;
+};
+
 /**
  * The detail pane of a paper: actions with their keys, "Also on" (↗), notes (tags, code
- * link, note) with Edit, the Info panel's fields, Delete
+ * link, note) with Edit, the Info panel's fields (Find published version), the Agent
+ * section, Delete
  * @param {object} paper
  * @returns {string} HTML, every user / remote text escaped
  */
@@ -367,6 +447,7 @@ const paneHTML = (paper) => {
     const note = paper.note
         ? `<div class="m-note">${escapeHtml(paper.note)}</div>`
         : `<span class="pm-ph">No note</span>`;
+    const publication = publicationHTML(paper);
     return /*html*/ `
         <div class="m-d-top">
             <h2 class="m-d-title">${escapeHtml(paper.title.replace(/\s+/g, " "))}</h2>
@@ -394,8 +475,10 @@ const paneHTML = (paper) => {
             <div class="m-field"><span>Note</span>${note}</div>
         </div>
         <div class="m-editslot"></div>
-        <div class="m-d-h"><h3 class="pm-section-title">Info</h3></div>
-        <dl class="m-info">${getPaperInfoHTML(paper)}</dl>
+        <div class="m-d-h"><h3 class="pm-section-title">Info</h3>${publication.button}</div>
+        ${publication.status}
+        <dl class="m-info">${getPaperInfoHTML(paper, { addedBy: false })}</dl>
+        ${agentHTML(paper)}
         <div class="m-d-foot">
             <button type="button" class="pm-quiet" data-act="Backspace" aria-label="Delete this paper (⌫)">${icon("trash")}Delete <span class="pm-kbd">⌫</span></button>
         </div>`;
@@ -413,12 +496,16 @@ const renderPane = () => {
     pane.innerHTML = paper
         ? paneHTML(paper)
         : `<div class="pm-empty m-d-empty">${icon("doc")}<p>No paper to show.</p></div>`;
-    if (act)
-        pane.querySelector(`[data-act="${CSS.escape(act)}"]`)?.focus({
-            preventScroll: true,
-        });
+    if (act) {
+        const again = pane.querySelector(`[data-act="${CSS.escape(act)}"]`);
+        // gone with what it did (Mark as reviewed, Apply…): the current row has the focus
+        (again ?? rowOf(ui.current))?.focus({ preventScroll: true });
+    }
     if (!paper && drawerIsOpen()) setDrawer(false);
 };
+
+/** Draws the pane again when it shows this paper */
+const renderPaneOf = (id) => ui.current === id && renderPane();
 
 const paneForm = () => $("m-detail").querySelector(".pm-edit");
 
@@ -474,6 +561,9 @@ const renderSelection = () => {
     all.dataset.tip = label;
     const bar = $("m-bulk");
     bar.hidden = n === 0;
+    $("m-bulk-review").hidden = ![...ui.selected].some((id) =>
+        waitsForReview(state.papers[id]),
+    );
     $("m-bulk-count").textContent = `${n} selected`;
     bar.setAttribute("aria-label", `Actions for the ${plural(n, "selected paper")}`);
 };
@@ -666,7 +756,7 @@ const forgetDeleted = async (papers) => {
 
 /**
  * The bulk bar's actions, on the selected papers. A write is one queued operation (batch).
- * @param {string} action tag | untag | fav | copy | export | delete | clear
+ * @param {string} action tag | untag | fav | review | copy | export | delete | clear
  */
 const bulk = async (action) => {
     const ids = [...ui.selected].filter((id) => state.papers[id]);
@@ -738,6 +828,22 @@ const bulk = async (action) => {
             if (!changed) return showToast("No selected paper had these tags any more");
             const removed = tags.size === 1 ? [...tags][0] : plural(tags.size, "tag");
             showToast(`Removed ${removed} from ${plural(changed, "paper")}`);
+        } else if (action === "review") {
+            // the papers waiting for review here; the queue releases those still waiting as
+            // stored (reviewed elsewhere meanwhile: unchanged, not counted)
+            const ops = ids
+                .filter((id) => waitsForReview(state.papers[id]))
+                .map((id) => ({ op: "release", id }));
+            const answer = await memoryOp({ op: "batch", ops });
+            if (!saved(answer)) return;
+            const changed = (answer.result?.results ?? []).filter(
+                (r) => r?.changed,
+            ).length;
+            showToast(
+                changed
+                    ? `Marked ${plural(changed, "paper")} reviewed`
+                    : "No selected paper was waiting for review",
+            );
         } else if (action === "delete") {
             const ok = await confirmDialog({
                 title: n === 1 ? "Delete 1 paper?" : `Delete ${n} papers?`,
@@ -826,6 +932,65 @@ const toggleFavourite = async (id) => {
     flushChanges();
 };
 
+/** Mark as reviewed: the agent's paper is the user's now (its Provenance released) */
+const markReviewed = async (id) => saved(await memoryOp({ op: "release", id }));
+
+/**
+ * Find published version: DBLP, CrossRef, Semantic Scholar then OpenAlex, from this page,
+ * the status in the pane (ui.busy is not held: the views follow the Memory meanwhile). A
+ * click while it looks is ignored; a paper deleted or given a venue meanwhile gets no result.
+ * @param {string} id
+ */
+const findPublication = async (id) => {
+    const paper = state.papers[id];
+    if (!isUnpublished(paper) || publications.get(id)?.state === "checking") return;
+    const show = (status) => {
+        publications.set(id, status);
+        renderPaneOf(id);
+    };
+    const { match, source, failed } = await findPublished(paper, (provider) =>
+        show({ state: "checking", provider }),
+    );
+    if (!state.papers[id] || !isUnpublished(state.papers[id])) {
+        publications.delete(id);
+        return renderPaneOf(id);
+    }
+    if (match) show({ state: "found", match, source });
+    else show(failed.length ? { state: "failed", failed } : { state: "none" });
+};
+
+/**
+ * Apply: what the options page's Accept writes (publishedFields), on the paper as stored (a
+ * note or DOI written meanwhile wins). Publication fields are no review: an agent's paper
+ * keeps its Provenance. The views follow the write (onPapersChange).
+ * @param {string} id
+ */
+const applyPublication = async (id) => {
+    const found = publications.get(id);
+    const paper = state.papers[id];
+    if (found?.state !== "found") return;
+    // given a venue meanwhile: the result is dropped
+    if (!isUnpublished(paper)) {
+        publications.delete(id);
+        return renderPaneOf(id);
+    }
+    const answer = await memoryOp({
+        op: "patch",
+        id,
+        fields: publishedFields(paper, found.match),
+        ifEmpty: ["note", "doi"],
+        enrichment: true,
+    });
+    if (!saved(answer)) return;
+    publications.delete(id);
+    pushToRemote(); // the gist follows, as for the options page's Accept
+};
+
+const dismissPublication = (id) => {
+    publications.delete(id);
+    renderPaneOf(id);
+};
+
 /** `+`: every author of a row */
 const expandAuthors = (id) => {
     if (!isTable()) return expandRowAuthors($(`memory-container--${id}`));
@@ -885,6 +1050,10 @@ const runKey = (key, id) => {
     else if (key === "fav") toggleFavourite(id);
     else if (key === "pdf") openLocal(id);
     else if (key === "close") closeDrawer();
+    else if (key === "review") markReviewed(id);
+    else if (key === "find") findPublication(id);
+    else if (key === "apply") applyPublication(id);
+    else if (key === "dismiss") dismissPublication(id);
     else return false;
     return true;
 };
@@ -995,9 +1164,16 @@ const renderSidebar = () => {
     const favOn = state.memoryFilters.some((f) => f.type === "fav");
     const tagOn = state.memoryFilters.some((f) => f.type === "tag");
     const agent = state.memoryFilters.find((f) => f.type === "agent");
-    $("m-all").setAttribute("aria-current", String(!favOn && !tagOn && !agent));
+    const unpublishedOn = state.memoryFilters.some((f) => f.type === "unpublished");
+    $("m-all").setAttribute(
+        "aria-current",
+        String(!favOn && !tagOn && !agent && !unpublishedOn),
+    );
     $("m-favs").setAttribute("aria-current", String(favOn));
     $("m-fav-count").textContent = state.sortedPapers.filter((p) => p.favorite).length;
+    $("m-unpublished").setAttribute("aria-current", String(unpublishedOn));
+    $("m-unpublished-count").textContent =
+        state.sortedPapers.filter(isUnpublished).length;
     // papers agents added: shown once there is one
     const added = state.sortedPapers.filter((p) => p.provenance);
     $("m-agents").hidden = $("m-unreviewed").hidden = !added.length && !agent;
@@ -1007,9 +1183,7 @@ const renderSidebar = () => {
         String(agent?.value === "unreviewed"),
     );
     $("m-agent-count").textContent = added.length;
-    $("m-unreviewed-count").textContent = added.filter(
-        (p) => !p.provenance.releasedAt,
-    ).length;
+    $("m-unreviewed-count").textContent = added.filter(waitsForReview).length;
     $("m-tag-count").textContent = tagCounts().size;
     renderTagList();
 };
@@ -1252,6 +1426,10 @@ const setupEvents = () => {
     addListener("m-favs", "click", (e) => {
         e.preventDefault();
         toggleFavouritesFilter();
+    });
+    addListener("m-unpublished", "click", (e) => {
+        e.preventDefault();
+        toggleUnpublishedFilter();
     });
     addListener("m-agents", "click", (e) => {
         e.preventDefault();

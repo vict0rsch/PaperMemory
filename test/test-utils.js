@@ -821,15 +821,7 @@ describe("paper.js", () => {
                 reason: "Cited in the introduction",
             });
             const fields = { tags: ["review", "proj-demo"], projectHash, provenance };
-            // what the user's visit or edit keeps of it: no ids or hashes
-            const released = {
-                clientName: "Claude Code",
-                projectLabel: "Demo",
-                addedAt: provenance.addedAt,
-                reason: "Cited in the introduction",
-                releasedAt: expect.any(String),
-            };
-            return { auth, projectHash, fields, released };
+            return { auth, projectHash, fields };
         };
         // the arXiv preprint of the publication at `url`, parsed without network (no
         // publication found); returns the function that restores the parser and fetch
@@ -858,9 +850,9 @@ describe("paper.js", () => {
             };
         };
 
-        it("the user's visit of the published version of an agent's preprint makes it the user's: its Provenance released", async () => {
+        it("the user's visit of the published version of an agent's preprint is no review: the published record keeps its Provenance", async () => {
             const { isOwnAddition } = PMUtils.agentOps;
-            const { auth, projectHash, fields, released } = await agentInProject();
+            const { auth, projectHash, fields } = await agentInProject();
             const restore = parsePreprintOffline();
             try {
                 const added = await ingest({ url: preprintUrl, ...fields });
@@ -872,18 +864,19 @@ describe("paper.js", () => {
                 await capture();
                 expect(Object.keys(storage.papers)).toEqual([id]);
                 const paper = storage.papers[id];
-                expect(paper.provenance).toEqual(released);
+                expect(paper.provenance).toEqual(fields.provenance);
                 expect(paper.projectHashes).toEqual([projectHash]);
-                // so its client's delete_paper answers not-own-addition (flag it instead)
-                expect(await isOwnAddition(paper, auth)).toBe(false);
+                // so its client may still delete it, until the user edits it or marks it
+                // reviewed
+                expect(await isOwnAddition(paper, auth)).toBe(true);
             } finally {
                 restore();
             }
         });
 
-        it("an agent's paper keeps its Provenance through its own add; the user's visit releases it", async () => {
+        it("an agent's paper keeps its Provenance through its own add and the user's visit", async () => {
             const { isOwnAddition } = PMUtils.agentOps;
-            const { auth, fields, released } = await agentInProject();
+            const { auth, fields } = await agentInProject();
             const restore = parsePreprintOffline();
             const { set } = chrome.storage.local;
             let paperWrites = 0;
@@ -899,7 +892,7 @@ describe("paper.js", () => {
                 expect(await isOwnAddition(storage.papers[preprintId], auth)).toBe(
                     true,
                 );
-                // the user opens it: a plain visit
+                // the user opens it: a plain visit, no review
                 const visit = await PMUtils.paper.addOrUpdatePaper({
                     url: preprintUrl,
                     is: await PMUtils.paper.isPaper(preprintUrl, true),
@@ -907,8 +900,8 @@ describe("paper.js", () => {
                 await visit.done;
                 const paper = storage.papers[preprintId];
                 expect(paper.count).toBe(2);
-                expect(paper.provenance).toEqual(released);
-                expect(await isOwnAddition(paper, auth)).toBe(false);
+                expect(paper.provenance).toEqual(fields.provenance);
+                expect(await isOwnAddition(paper, auth)).toBe(true);
             } finally {
                 restore();
                 chrome.storage.local.set = set;

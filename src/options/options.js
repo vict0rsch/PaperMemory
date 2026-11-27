@@ -13,11 +13,9 @@ import { state, prefsCheckDefaultFalse } from "@pmu/config.js";
 import { memoryOp } from "@pmu/memoryQueue.js";
 import { log, logError } from "@pmu/functions.js";
 import {
-    tryDBLP,
-    tryCrossRef,
-    trySemanticScholar,
-    tryOpenAlex,
-    validDoi,
+    findPublished,
+    isUnpublished,
+    publishedFields,
 } from "@pmu/preprintMatching.js";
 import { initSyncAndState, pushToRemote } from "@pmu/sync.js";
 import { paintIcons } from "@pm/popup/js/icons.js";
@@ -244,7 +242,7 @@ let preprints = [];
 
 const findPreprints = () =>
     state.sortedPapers
-        .filter((paper) => !paper.venue && paper.source !== "website")
+        .filter(isUnpublished)
         .map((value) => ({ value, sort: Math.random() })) // randomize
         .sort((a, b) => a.sort - b.sort)
         .map(({ value }) => value);
@@ -267,8 +265,9 @@ const registerUpdate = async (update) => {
     const fields = Object.fromEntries(
         Object.entries(update).filter(([k, v]) => k !== "paper" && v),
     );
-    // a paper deleted meanwhile is not re-created (patch of an unknown id: no-op)
-    const answer = await memoryOp({ op: "patch", id, fields });
+    // a paper deleted meanwhile is not re-created (patch of an unknown id: no-op); the
+    // publication's fields are no review: an agent's paper keeps its Provenance
+    const answer = await memoryOp({ op: "patch", id, fields, enrichment: true });
     if (!answer.ok) return false;
     pushToRemote(); // the gist follows; the proposal is done once saved here
     return true;
@@ -324,14 +323,6 @@ const addPreprintUpdate = (update) => {
     $("updates-to-confirm").append(item);
 };
 
-// in order; the first one that finds a publication wins
-const MATCHERS = [
-    ["dblp.org", tryDBLP],
-    ["crossref.org", tryCrossRef],
-    ["semanticscholar.org", trySemanticScholar],
-    ["openalex.org", tryOpenAlex],
-];
-
 let progressHTML = null; // the progress line, replaced by the result when done
 
 const startMatching = async () => {
@@ -352,26 +343,8 @@ const startMatching = async () => {
             $("matching-status-index").textContent = idx + 1;
             $("matching-status-title").textContent = paper.title;
             bar.style.width = `${(idx / papers.length) * 100}%`;
-            for (const [name, tryMatch] of MATCHERS) {
-                provider(name);
-                const match = await tryMatch(paper);
-                if (!match?.venue) continue;
-                const { venue, venueFull, bibtex, doi } = match;
-                addPreprintUpdate({
-                    venue,
-                    venueFull,
-                    // the publication's year (saved with the rest, in one operation)
-                    year:
-                        match.year &&
-                        String(match.year) !== String(paper.year) &&
-                        String(match.year),
-                    note: !paper.note && match.note,
-                    bibtex,
-                    doi: !paper.doi && validDoi(doi),
-                    paper,
-                });
-                break;
-            }
+            const { match } = await findPublished(paper, provider);
+            if (match) addPreprintUpdate({ ...publishedFields(paper, match), paper });
         }
     } catch (error) {
         failed = error;

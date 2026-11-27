@@ -74,13 +74,15 @@ const sourceAndId = (paper) => {
 };
 
 /**
- * The details of a paper (the ⓘ Info panel of rows and of the paper view): added, last opened,
- * visits, source + ID, publication (only with a venue), citation key, PDF file (only with
- * one). Escaped.
+ * The details of a paper (the ⓘ Info panel of rows and of the paper view): added, added by
+ * (an agent), last opened, visits, source + ID, publication (only with a venue), citation
+ * key, PDF file (only with one). Escaped.
  * @param {object} paper
+ * @param {{addedBy?: boolean}} [opts] addedBy false: no "Added by" (fullMemory's pane has
+ *   an Agent section)
  * @returns {string} <dt>/<dd> pairs
  */
-export const getPaperInfoHTML = (paper) => {
+export const getPaperInfoHTML = (paper, { addedBy = true } = {}) => {
     let citationKey = "";
     try {
         citationKey = bibtexToObject(paper.bibtex).citationKey ?? "";
@@ -88,7 +90,7 @@ export const getPaperInfoHTML = (paper) => {
     const file = state.files?.[paper.id];
     return [
         ["Added", shortDate(paper.addDate)],
-        ["Added by", provenanceInfo(paper.provenance)],
+        ["Added by", addedBy ? provenanceInfo(paper.provenance) : ""],
         ["Last opened", openedDate(paper.lastOpenDate)],
         ["Visits", paper.count ?? ""],
         ["Source", sourceAndId(paper)],
@@ -118,8 +120,8 @@ const infoButton = (cls, label, attrs = "") =>
     `<button type="button" class="pm-info-btn ${cls}" ${attrs} aria-label="${label}" data-tip="Info" data-tip-key="d" aria-haspopup="dialog" aria-expanded="false">${icon("info")}</button>`;
 
 /**
- * The badge of a paper an agent added (its Provenance), quieter once the user opened or
- * edited it (released). Its label is not in this HTML: labelAgentBadges sets it.
+ * The badge of a paper an agent added (its Provenance), quieter once the user edited it or
+ * marked it reviewed (released). Its label is not in this HTML: labelAgentBadges sets it.
  * @param {object} paper
  * @returns {string} HTML, "" without Provenance
  */

@@ -85,6 +85,8 @@ When a published version is found:
 
 A preprint record (arXiv, bioRxiv, medRxiv, ChemRxiv) is never taken as the published version. Every service requires an exact title match, after ignoring case and punctuation.
 
+You can also look for a paper's published version yourself. In the [full-page Memory](getting-started.md#full-page-memory), the _Unpublished_ filter in the side bar lists the papers with no venue yet. Select one and click _Find published version_ in its Info section: DBLP, CrossRef, Semantic Scholar and OpenAlex are asked in turn, and the venue found is shown with _Apply_ and _Dismiss_. Nothing changes until you click _Apply_, which saves what the options page's _Check preprints_ saves when you accept a match. When a service cannot be reached (no answer, or it limits PaperMemory's requests), PaperMemory says so: try again later.
+
 ??? example "How each service is used"
 
     All services are queried at the same time. The first one in this order that finds a match is used.

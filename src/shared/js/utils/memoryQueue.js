@@ -139,11 +139,12 @@ const addAgentFields = (paper, { tags, projectHash, provenance }, created) => {
 };
 
 /**
- * The user opened or edited the paper (a page's visit, merge, patch, tags added or removed):
- * it is theirs now, no agent's Own addition, which its agent could delete (it can still flag
- * it). Its Provenance stays as a record of who added it, when and why, released: without
- * the hashes that made it an Own addition, with the time it was first released. Not for an
- * agent's own writes, nor for the pipeline's publication fields (`enrichment`).
+ * The user edited the paper (a page's patch, tags added or removed, a merge that is their
+ * edit) or marked it reviewed (`release`): it is theirs now, no agent's Own addition, which
+ * its agent could delete (it can still flag it). Its Provenance stays as a record of who
+ * added it, when and why, released: without the hashes that made it an Own addition, with
+ * the time it was first released. Not for a visit, nor for the pipeline's merges and
+ * publication fields (`enrichment`), nor for an agent's own writes.
  */
 const releaseProvenance = (paper) => {
     if (paper.provenance && !paper.provenance.releasedAt) {
@@ -174,8 +175,9 @@ const latest = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
  * published one's, a blank line, the other's; once if identical); the published code
  * link, the other's added to the note as "Code (preprint): <url>" when different;
  * favourite if either; visits summed; first added; last opened; Project memberships
- * (union). Its Provenance released: a page's merge makes the record the user's, no
- * agent's Own addition (an agent can still flag it).
+ * (union). Its Provenance released, even by the pipeline's merge: one of the two records
+ * may be the user's own, so the record they make is no agent's Own addition (an agent can
+ * still flag it).
  * @param {object} published The record that stays (its metadata wins)
  * @param {object} other The record merged into it
  * @returns {object}
@@ -248,7 +250,7 @@ const apply = async (memory, op, ctx) => {
             const fill = withoutProvenance(op.fill);
             setFields(visit(papers[op.id]), fill, Object.keys(fill));
             if (op.agent) addAgentFields(papers[op.id], op.agent, false);
-            else releaseProvenance(papers[op.id]); // the user's visit
+            // the user's visit is no review: an agent's paper keeps its Provenance
             return done({ paper: papers[op.id] });
         }
         case "create": {
@@ -294,8 +296,10 @@ const apply = async (memory, op, ctx) => {
                     incrementCount: !!op.incrementCount,
                 });
                 if (op.visit) visit(paper);
-                // a page's merge or promotion (e.g. the user's visit)
-                releaseProvenance(paper);
+                // a page's merge that is the user's edit (e.g. the popup's form for a web
+                // page); not the pipeline's merge or promotion (`enrichment`), e.g. when the
+                // user visits a paper's published version
+                if (!op.enrichment) releaseProvenance(paper);
             }
             // e.g. a code repository found while parsing: only where there is none
             const fill = withoutProvenance(op.fill);
@@ -344,6 +348,15 @@ const apply = async (memory, op, ctx) => {
                 return keep({ paper, changed: false });
             paper.tags = tags;
             releaseProvenance(paper); // the user's edit
+            return done({ paper, changed: true });
+        }
+        case "release": {
+            // "Mark as reviewed" (fullMemory): the user's review of an agent's paper, no edit
+            if (!isPaperId(op.id) || !papers[op.id]) return keep({ missing: true });
+            const paper = papers[op.id];
+            if (!paper.provenance || paper.provenance.releasedAt)
+                return keep({ paper, changed: false });
+            releaseProvenance(paper);
             return done({ paper, changed: true });
         }
         case "agent": {

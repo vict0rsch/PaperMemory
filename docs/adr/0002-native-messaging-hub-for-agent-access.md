@@ -219,13 +219,15 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   Memory (its id, a URL resolving to it, a fuzzy match by title, or a paper another page
   stored meanwhile) only attaches it: tags, Project membership and a visit, never its
   metadata, note, id or URLs, and never Provenance; one deleted meanwhile is not re-created
-  (`failed`). The user opening or editing a paper releases its Provenance and keeps its
-  Project memberships: a page's visit, merge or promotion (e.g. its published version
-  replacing the preprint), an edit of its note, tags, favourite or fields, or tags added in
-  bulk; not the enrichment write of an agent's own add, an agent's changes, or a Memory-wide
-  tag rename. A released Provenance keeps who added the paper, when, why and for which
+  (`failed`). The user reviewing a paper releases its Provenance and keeps its Project
+  memberships: an edit of its note, tags, favourite or fields, tags added or removed in
+  bulk, or Mark as reviewed (the full-page Memory); not a visit, the pipeline's merge or
+  promotion (e.g. its published version replacing the preprint) or publication fields (also
+  a published version the user accepts), an agent's changes, or a Memory-wide tag rename.
+  Two stored records of one paper merged into one are released, as one may be the user's.
+  A released Provenance keeps who added the paper, when, why and for which
   Project label, with the time of the release (`releasedAt`), and drops the client id and
-  hashes, so the agent's reason is not lost. A paper the user has opened or edited is no
+  hashes, so the agent's reason is not lost. A paper the user has reviewed is no
   longer an Own addition: its client can only flag it. No page operation can write a
   Provenance or undo a release: the Memory queue ignores `provenance` in a page's fields and
   papers. The reason is also visible: an add that stores a new paper appends

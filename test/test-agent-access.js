@@ -1189,7 +1189,7 @@ describe("Agent access background", () => {
             expect(storage.urlHashToId).toEqual({ user: paperId });
         });
 
-        it("an agent's paper the user's visit promoted is the user's: delete_paper → not-own-addition", async () => {
+        it("an agent's paper the user's visit promoted is still its own: delete_paper deletes it", async () => {
             const preprintId = "Arxiv-2101.00004";
             const publishedId = "NeurIPS-2021_abc";
             // what the pipeline stores for a new paper: the agent's fields and Provenance
@@ -1216,22 +1216,25 @@ describe("Agent access background", () => {
                 overwrites: ["lastOpenDate", "venue", "id", "pdfLink", "source"],
                 visit: true,
                 ifMissing: "skip",
+                enrichment: true,
             });
             expect(visit.ok).toBe(true);
-            const refused = await request(
+            // no review: the published record keeps the agent's Provenance
+            const deleted = await request(
                 14,
                 "delete_paper",
                 { id: publishedId },
                 auth,
             );
-            expect(refused.error.code).toBe("not-own-addition");
-            expect(storage.papers).toHaveProperty([publishedId]);
+            expect(deleted.result).toEqual({ deleted: true });
+            expect(storage.papers).not.toHaveProperty([publishedId]);
         });
 
-        it("an agent's paper the user opened or edited is the user's: delete_paper → not-own-addition", async () => {
+        it("an agent's paper the user edited or marked reviewed is the user's: delete_paper → not-own-addition; one only opened is still its own", async () => {
             const opened = "Arxiv-2101.00007";
             const edited = "Arxiv-2101.00008";
-            for (const id of [opened, edited]) {
+            const reviewed = "Arxiv-2101.00009";
+            for (const id of [opened, edited, reviewed]) {
                 // what the pipeline stores for a new paper: the agent's fields and Provenance
                 ingest = async ({ tags, provenance }) => {
                     const paper = { ...makePaper(id), tags, provenance };
@@ -1242,16 +1245,22 @@ describe("Agent access background", () => {
                 const added = await request(17, "add_paper", addArgs, auth);
                 expect(added.result.status).toBe("stored");
             }
-            // the user opens one (a plain visit) and edits the other's note, from their pages
+            // from the user's pages: one opened (a plain visit), one's note edited, one marked
+            // reviewed (fullMemory)
             const visit = await runMemoryOpFromMessage({ op: "visit", id: opened });
             expect(visit.ok).toBe(true);
             const note = { op: "patch", id: edited, fields: { note: "My note" } };
             expect((await runMemoryOpFromMessage(note)).ok).toBe(true);
-            for (const id of [opened, edited]) {
+            const review = { op: "release", id: reviewed };
+            expect((await runMemoryOpFromMessage(review)).result.changed).toBe(true);
+            for (const id of [edited, reviewed]) {
                 const refused = await request(17, "delete_paper", { id }, auth);
                 expect(refused.error.code).toBe("not-own-addition");
                 expect(storage.papers).toHaveProperty([id]);
             }
+            const deleted = await request(17, "delete_paper", { id: opened }, auth);
+            expect(deleted.result).toEqual({ deleted: true });
+            expect(storage.papers).not.toHaveProperty([opened]);
         });
 
         it("adds a DOI: unsupported-url answers the page it resolved to, or why it was not resolved", async () => {

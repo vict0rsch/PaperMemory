@@ -577,6 +577,23 @@ th[aria-sort="ascending"] .m-sort .pm-i {
 .m-d-h .pm-quiet {
     margin-left: auto;
 }
+/* Find published version, while it looks */
+.m-d-h .pm-quiet[aria-disabled="true"] {
+    background: none;
+    color: var(--pm-text-3);
+    cursor: default;
+}
+/* its status, under Info's header */
+.m-pub {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: var(--pm-s-2);
+    color: var(--pm-text-2);
+    font-size: var(--pm-fs-sm);
+    overflow-wrap: anywhere;
+}
 .m-fields {
     border: 1px solid var(--pm-border);
     border-radius: var(--pm-r-lg);

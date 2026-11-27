@@ -1318,8 +1318,8 @@
 }
 
 /* ---------- agent badge: a paper an agent added (rows, paper view) ---------- */
-/* a shade stronger than the metadata around it; quieter once the user opened or edited the
-   paper (its Provenance released) */
+/* a shade stronger than the metadata around it; quieter once the user edited the paper or
+   marked it reviewed (its Provenance released) */
 .pm-agent {
     display: inline-flex;
     flex: none;

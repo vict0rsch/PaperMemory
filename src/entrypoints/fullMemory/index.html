@@ -36,6 +36,11 @@
                         ><i data-i="star" class="m-fav"></i><span>Favourites</span
                         ><span class="pm-count" id="m-fav-count"></span
                     ></a>
+                    <!-- no publication venue yet (preprintMatching.js isUnpublished) -->
+                    <a href="#" id="m-unpublished"
+                        ><i data-i="book"></i><span>Unpublished</span
+                        ><span class="pm-count" id="m-unpublished-count"></span
+                    ></a>
                     <!-- shown once an agent added a paper (fullMemory.js renderSidebar) -->
                     <a href="#" id="m-agents" hidden
                         ><i data-i="bot"></i><span>Added by an agent</span
@@ -257,6 +262,16 @@
                             data-bulk="fav"
                         >
                             <i data-i="star"></i>Favourite
+                        </button>
+                        <!-- only while a selected paper waits for review (renderSelection) -->
+                        <button
+                            type="button"
+                            class="pm-btn pm-btn-ghost pm-btn-sm"
+                            id="m-bulk-review"
+                            data-bulk="review"
+                            hidden
+                        >
+                            <i data-i="check"></i>Mark reviewed
                         </button>
                         <button
                             type="button"

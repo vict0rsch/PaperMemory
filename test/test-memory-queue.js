@@ -431,14 +431,16 @@ describe("Memory queue (memoryQueue.js)", function () {
         releasedAt: expect.any(String),
     };
 
-    it("a page's merge or promotion makes an agent's paper the user's: its Provenance released, Projects kept", async () => {
+    it("the pipeline's merge or promotion keeps an agent's paper its own; two stored records made one, or a page's merge, release it; Projects kept", async () => {
         const provenance = agentProvenance;
+        // the pipeline's operation (paper.js marks its merges `enrichment`)
         const promotion = {
             op: "merge",
             fromId: "pre",
             paper: paper("pub", { venue: "NeurIPS", source: "neurips" }),
             overwrites: ["lastOpenDate", "venue", "id", "source"],
             visit: true,
+            enrichment: true,
         };
         // the user's visit of the published version of an agent's preprint
         chrome.store.papers = {
@@ -447,8 +449,8 @@ describe("Memory queue (memoryQueue.js)", function () {
         await q.runMemoryOp(promotion);
         expect(Object.keys(chrome.store.papers)).toEqual(["pub"]);
         expect(chrome.store.papers.pub.projectHashes).toEqual(["h1"]);
-        expect(chrome.store.papers.pub.provenance).toEqual(releasedProvenance);
-        // both stored: one record with both Projects, the Provenance released
+        expect(chrome.store.papers.pub.provenance).toEqual(provenance);
+        // both stored (one may be the user's): one record with both Projects, released
         chrome.store.papers = {
             pre: paper("pre", { provenance, projectHashes: ["h1"] }),
             pub: paper("pub", { projectHashes: ["h2"], note: "user note" }),
@@ -458,26 +460,37 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(chrome.store.papers.pub.projectHashes).toEqual(["h2", "h1"]);
         expect(chrome.store.papers.pub.provenance).toEqual(releasedProvenance);
         // a re-parse merge (e.g. of an anonymous paper an agent added)
-        chrome.store.papers = {
-            a: paper("a", { author: "Anonymous", provenance, projectHashes: ["h1"] }),
-        };
-        await q.runMemoryOp({
+        const reparse = {
             op: "merge",
             paper: paper("a", { author: "Jane Doe" }),
             anonymousOverwrites: ["author"],
             visit: true,
-        });
+            enrichment: true,
+        };
+        chrome.store.papers = {
+            a: paper("a", { author: "Anonymous", provenance, projectHashes: ["h1"] }),
+        };
+        await q.runMemoryOp(reparse);
         expect(chrome.store.papers.a.author).toBe("Jane Doe");
+        expect(chrome.store.papers.a.provenance).toEqual(provenance);
+        // a page's merge that is the user's edit (the popup's form for a web page)
+        await q.runMemoryOp({
+            op: "merge",
+            paper: paper("a", { title: "My title" }),
+            overwrites: ["title"],
+        });
+        expect(chrome.store.papers.a.title).toBe("My title");
         expect(chrome.store.papers.a.provenance).toEqual(releasedProvenance);
+        expect(chrome.store.papers.a.projectHashes).toEqual(["h1"]);
     });
 
-    it("the user's visit or edit releases an agent's paper's Provenance; its own writes, the enrichment patch and a tag rename do not", async () => {
+    it("the user's edit releases an agent's paper's Provenance; a visit, its own writes, the enrichment patch and a tag rename do not", async () => {
         const provenance = agentProvenance;
         const ids = [
-            "visit",
             "patch",
             "addTags",
             "removeTags",
+            "visit",
             "enrichment",
             "attach",
             "agent",
@@ -487,13 +500,14 @@ describe("Memory queue (memoryQueue.js)", function () {
             ids.map((id) => [id, paper(id, { provenance, tags: ["review"] })]),
         );
         chrome.store.papers.user = paper("user");
-        // the user's: a visit, an edit, tags added or removed in bulk (fullMemory)
-        await q.runMemoryOp({ op: "visit", id: "visit" });
+        // the user's: an edit, tags added or removed in bulk (fullMemory)
         await q.runMemoryOp({ op: "patch", id: "patch", fields: { note: "mine" } });
         await q.runMemoryOp({ op: "addTags", id: "addTags", tags: ["read"] });
         await q.runMemoryOp({ op: "removeTags", id: "removeTags", tags: ["review"] });
-        // not the user's: the pipeline's publication fields, an agent's attach or change,
-        // a Memory-wide tag rename
+        // no review: the user's visit, the pipeline's publication fields (also the options
+        // page's Accept, fullMemory's Apply), an agent's attach or change, a Memory-wide
+        // tag rename
+        await q.runMemoryOp({ op: "visit", id: "visit" });
         await q.runMemoryOp({
             op: "patch",
             id: "enrichment",
@@ -512,15 +526,61 @@ describe("Memory queue (memoryQueue.js)", function () {
         });
         await q.runMemoryOp({ op: "retag", mapping: [["review", "to-review"]] });
         const stored = (id) => chrome.store.papers[id].provenance;
-        for (const id of ["visit", "patch", "addTags", "removeTags"])
+        for (const id of ["patch", "addTags", "removeTags"])
             expect(stored(id)).toEqual(releasedProvenance);
-        for (const id of ["enrichment", "attach", "agent", "retag"])
+        for (const id of ["visit", "enrichment", "attach", "agent", "retag"])
             expect(stored(id)).toEqual(provenance);
-        // released once: a later visit keeps the first release time
-        const { releasedAt } = stored("visit");
+        expect(chrome.store.papers.visit.count).toBe(2);
+        // released once: a later edit keeps the first release time
+        const { releasedAt } = stored("patch");
         await new Promise((resolve) => setTimeout(resolve, 5));
-        await q.runMemoryOp({ op: "visit", id: "visit" });
-        expect(stored("visit").releasedAt).toBe(releasedAt);
+        await q.runMemoryOp({ op: "patch", id: "patch", fields: { note: "again" } });
+        expect(stored("patch").releasedAt).toBe(releasedAt);
+    });
+
+    it("release (Mark as reviewed) releases a Provenance once, writes nothing otherwise, and works in a batch from a page", async () => {
+        const provenance = agentProvenance;
+        chrome.store.papers = {
+            a: paper("a", { provenance, tags: ["review"] }),
+            b: paper("b", { provenance }),
+            user: paper("user"),
+        };
+        chrome.store.papersRevision = 4;
+        const first = await q.runMemoryOp({ op: "release", id: "a" });
+        expect(first.result.changed).toBe(true);
+        expect(first.revision).toBe(5);
+        expect(chrome.store.papers.a.provenance).toEqual(releasedProvenance);
+        // nothing else changes: tags, visits
+        expect(chrome.store.papers.a.tags).toEqual(["review"]);
+        expect(chrome.store.papers.a.count).toBe(1);
+        // released already, no Provenance, not in the Memory: nothing written
+        const { releasedAt } = chrome.store.papers.a.provenance;
+        for (const [id, result] of [
+            ["a", { changed: false }],
+            ["user", { changed: false }],
+            ["gone", { missing: true }],
+        ]) {
+            const answer = await q.runMemoryOp({ op: "release", id });
+            expect(answer.result).toMatchObject(result);
+            expect(answer.revision).toBe(5);
+        }
+        expect(chrome.store.papersRevision).toBe(5);
+        expect(chrome.store.papers.a.provenance.releasedAt).toBe(releasedAt);
+        expect(chrome.store.papers).not.toHaveProperty("gone");
+        // from a page (fullMemory's bulk Mark reviewed): one batch, what changed per paper
+        const answer = await q.runMemoryOpFromMessage({
+            op: "batch",
+            ops: ["a", "b", "user"].map((id) => ({ op: "release", id })),
+        });
+        expect(answer.ok).toBe(true);
+        expect(answer.result.results.map((r) => r.changed)).toEqual([
+            false,
+            true,
+            false,
+        ]);
+        expect(chrome.store.papersRevision).toBe(6);
+        expect(chrome.store.papers.b.provenance).toEqual(releasedProvenance);
+        expect(chrome.store.papers.user).not.toHaveProperty("provenance");
     });
 
     it("a page can neither give a paper a Provenance nor undo a release", async () => {

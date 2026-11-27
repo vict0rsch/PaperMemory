@@ -92,6 +92,7 @@ graph TB
     CScript -->|addOrUpdatePaper| Paper
     Popup --> Paper
     BibM --> Preprint
+    FullMem -->|Find published version| Preprint
     Paper --> Sources
     Paper --> Data
     Paper --> Preprint
@@ -264,7 +265,10 @@ Several source parsers (`arxiv.js` via `fetch-arxiv-meta`, `openreview` via
 even though `fetch` exists in content scripts. The worker holds `host_permissions:
 ["*://*/*"]`, so it can issue cross-origin requests without being subject to the
 visited page's CSP or CORS posture. Content scripts delegate via
-`sendMessageToBackground({ type: ... })`.
+`sendMessageToBackground({ type: ... })`. Extension pages are the exception: the options
+page's Check preprints, the full-page Memory's Find published version and BibMatcher call
+the matching services from the page (`findPublished` and the `try*` functions of
+`preprintMatching.js`), with the extension's host permissions and no visited page's CSP.
 
 Every arXiv parse, and the PaperMemory block's PDF download for a paper not in the Memory,
 asks the worker for the paper's title, authors and year (`fetch-arxiv-meta`,
@@ -371,7 +375,7 @@ The single domain entity. It is a plain object validated (and defaulted) by
 | `favorite`, `favoriteDate`         | bool/string   | Starring                                              |
 | `count`, `addDate`, `lastOpenDate` | number/string | Visit tracking + sort keys                            |
 | `extras`                           | object        | Optional per-source overflow                          |
-| `provenance`                       | object        | Optional, Agent access: which client added the paper, why, when (hashes only, never the keys); released once the user opens or edits the paper (a page's `visit`, `merge`, `patch`, `addTags` or `removeTags`; not the pipeline's enrichment `patch`, an agent's own writes or a `retag`): the client's name, reason, dates and Project label stay, with `releasedAt`, and the client id and hashes go. A page operation never writes it |
+| `provenance`                       | object        | Optional, Agent access: which client added the paper, why, when (hashes only, never the keys); released once the user reviews the paper (a page's `patch`, `addTags`, `removeTags`, `release` (Mark as reviewed) or a `merge` that is their edit; not a `visit`, the pipeline's `merge` and `patch` (`enrichment`), an agent's own writes or a `retag`): the client's name, reason, dates and Project label stay, with `releasedAt`, and the client id and hashes go. A page operation never writes it |
 | `projectHashes`                    | string[]      | Optional, Agent access: hashes of the Projects the paper belongs to |
 
 ### Storage layout (`chrome.storage.local`)
@@ -415,7 +419,8 @@ background queue (`memoryOp`: `visit` / `merge`) → `pushToRemote` → asynchro
 matching (`tryPreprintMatch`) to backfill venue/bibtex → second save (`patch`). An optional `agent` parameter (`{tags, provenance, projectHash}`, Agent access) goes with the
 first save's operation: the queue adds the agent's tags and Project membership to the paper
 as stored, and Provenance only when that `merge` creates it; the `patch` writes publication
-fields only (marked `enrichment`: it keeps the agent's Provenance). A paper already stored (its id, a URL resolving to it, or a fuzzy match) is only
+fields only. Its `merge` operations and the `patch` are marked `enrichment` (no `visit`
+releases either): an agent's paper keeps its Provenance. A paper already stored (its id, a URL resolving to it, or a fuzzy match) is only
 attached: a `visit` carrying the agent fields, with no merge, promotion, URL remapping or
 `patch` (the queue attaches the same way when the agent's `merge` finds the paper stored
 meanwhile). It also returns `isNew` (the save's answer) and `done` (after the last write,
@@ -495,7 +500,13 @@ HuggingFace pages.
   select; below 900px the popup's rows. It reuses the popup's search, rows, edit form and
   handlers (`memory.js` renders its table through `setListRenderer`). Writes go through the
   background queue (bulk actions as one `batch`; bulk "Add tag" and "Remove tags" use the
-  `addTags` and `removeTags` operations, which read the stored tags). Views follow
+  `addTags` and `removeTags` operations, which read the stored tags). The pane of a paper an
+  agent added has an Agent section (client, Project label, reason, review status) whose
+  "Mark as reviewed", like the bulk "Mark reviewed", is the `release` operation. For a paper
+  with no venue (`isUnpublished`, also the sidebar's Unpublished filter), the pane's "Find
+  published version" asks the matching services from the page itself (`findPublished`,
+  `preprintMatching.js`; the status kept per paper in the page, `ui.busy` not held) and
+  "Apply" writes the options page's Accept fields as an `enrichment` `patch`. Views follow
   `chrome.storage` changes (`onPapersChange`), held while an edit form, a dialog or a bulk
   action is in progress; no periodic reload. Sync status comes from `sync.js` as a
   `pm-sync-status` DOM event.
@@ -579,9 +590,13 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
   add's writes are the pipeline's `merge` / `visit` (carrying the agent fields) and `patch`;
   for a paper already stored, only that first write, which attaches it; then, for a paper
   the add created, an `agent` operation appends `Added by <client>: <reason>` to its note.
-  A page's `visit`, `merge`, `patch`, `addTags` or `removeTags` (the user opening or editing
-  a paper) releases the paper's Provenance (`releasedAt`, without the client id and
-  hashes); the enrichment `patch`, the agent's own operations and `retag` keep it as it is.
+  A page's `patch`, `addTags`, `removeTags`, `release` (Mark as reviewed) or a `merge` that
+  is the user's edit (the user reviewing a paper) releases the paper's Provenance
+  (`releasedAt`, without the client id and hashes); a `visit`, the pipeline's `merge` and
+  `patch` (marked `enrichment`, as are the options page's Accept and the full-page Memory's
+  Apply), the agent's own operations and `retag` keep it as it is. Two stored records of one
+  paper merged into one (`reconcileRecords`) are released: one may be the user's. `release`
+  answers `changed: false`, and writes nothing, when there is nothing to release.
   The queue ignores `provenance` in a page's fields and papers, so no page sets or
   un-releases one.
 - **Pattern mutual exclusion** across sources is a hard invariant (test-enforced).

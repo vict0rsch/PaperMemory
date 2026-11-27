@@ -20,6 +20,9 @@ const {
     validDoi,
     bibSourceText,
     isPreprintRecord,
+    findPublished,
+    publishedFields,
+    isUnpublished,
 } = PMUtils.preprintMatching;
 const { bibtexToObject } = PMUtils.bibtexParser;
 const recorded = readJSON(`${root}/test/data/preprint-matching.json`).responses;
@@ -528,7 +531,9 @@ describe("Preprint matching sources (recorded answers)", function () {
                 },
             }));
             expect((await tryOpenAlex(preprint("?!", "2021"))).venue).toBeUndefined();
-            expect(await tryDBLP(preprint("?!", "2021"))).toEqual({});
+            // nothing DBLP's index can look for: no match, without asking
+            expect(await tryDBLP(preprint("?!", "2021"))).toEqual({ status: 200 });
+            expect(requests.some((u) => u.includes("dblp"))).toBe(false);
         });
 
         it("escapes the inserted venue, keeps the entry's own escapes", function () {
@@ -644,6 +649,148 @@ describe("Preprint matching sources (recorded answers)", function () {
             match = await tryDBLP(preprint(title, "2021"));
             expect(match.doi).toBe("10.5555/3045390.3045467");
             expect(bibtexToObject(match.bibtex).doi).toBe("10.5555/3045390.3045467");
+        });
+    });
+
+    describe("A paper's published version, service after service (findPublished)", function () {
+        // each service's answer, by host: no match unless given
+        const NO_MATCH = {
+            "sparql.dblp.org": () => sparql(),
+            "api.crossref.org": () => ({
+                status: 200,
+                body: { status: "ok", message: { items: [] } },
+            }),
+            "api.semanticscholar.org": () => ({ status: 200, body: { data: [] } }),
+            "api.openalex.org": () => ({ status: 200, body: { results: [] } }),
+        };
+        const services = (answers = {}) =>
+            stubFetch((url) => ({ ...NO_MATCH, ...answers })[new URL(url).host]());
+        const asked = [];
+        const onProvider = (name) => asked.push(name);
+        beforeEach(() => (asked.length = 0));
+
+        it("tells each service before asking it, and stops at the first match", async function () {
+            // recorded: DBLP knows the NeurIPS version
+            const first = await findPublished(
+                preprint("Attention Is All You Need", "2017"),
+                onProvider,
+            );
+            expect(first).toMatchObject({ source: "dblp.org", failed: [] });
+            expect(first.match.venue).toBe("NeurIPS");
+            expect(asked).toEqual(["dblp.org"]);
+            expect(requests).toHaveLength(1);
+            // only OpenAlex knows it
+            asked.length = 0;
+            const title = "Single cell integration";
+            services({
+                "api.openalex.org": () => ({
+                    status: 200,
+                    body: {
+                        results: [openAlexWork({ title, year: 2019, source: "Cell" })],
+                    },
+                }),
+            });
+            const last = await findPublished(preprint(title, "2018"), onProvider);
+            expect(last).toMatchObject({ source: "openalex.org", failed: [] });
+            expect(last.match.venue).toBe("Cell");
+            expect(asked).toEqual([
+                "dblp.org",
+                "crossref.org",
+                "semanticscholar.org",
+                "openalex.org",
+            ]);
+        });
+
+        it("answers no match when every service answered without one", async function () {
+            services();
+            const result = await findPublished(preprint("Nothing like it", "2020"));
+            expect(result).toEqual({ failed: [] });
+            expect(requests).toHaveLength(4);
+            // a title DBLP cannot look for: not asked, not a failure
+            requests.length = 0;
+            expect(await findPublished(preprint("深度学习", "2020"))).toEqual({
+                failed: [],
+            });
+            expect(requests).toHaveLength(3);
+        });
+
+        it("names the services that failed (429, no answer, timeout, error status), apart from no match", async function () {
+            this.timeout(6000); // DBLP's 429 is tried once more, 1.5 s later
+            services({
+                "sparql.dblp.org": () => ({ status: 429, body: "" }),
+                "api.crossref.org": () => {
+                    throw new DOMException("The operation timed out.", "TimeoutError");
+                },
+                "api.semanticscholar.org": () => {
+                    throw new TypeError("Failed to fetch");
+                },
+                "api.openalex.org": () => ({ status: 503, body: "" }),
+            });
+            const result = await findPublished(preprint("Some title", "2020"));
+            expect(result).toEqual({
+                failed: [
+                    "dblp.org",
+                    "crossref.org",
+                    "semanticscholar.org",
+                    "openalex.org",
+                ],
+            });
+            // a failure before the match is reported with it
+            const title = "Found later";
+            services({
+                "sparql.dblp.org": () => {
+                    throw new TypeError("Failed to fetch");
+                },
+                "api.semanticscholar.org": () => ({
+                    status: 200,
+                    body: {
+                        data: [
+                            {
+                                title,
+                                year: 2021,
+                                venue: "ICML",
+                                url: "https://www.semanticscholar.org/paper/1",
+                            },
+                        ],
+                    },
+                }),
+            });
+            const found = await findPublished(preprint(title, "2021"));
+            expect(found).toMatchObject({
+                source: "semanticscholar.org",
+                failed: ["dblp.org"],
+            });
+            expect(found.match.venue).toBe("ICML");
+        });
+
+        it("writes what the options page's Accept writes: a note and a DOI only where there is none, the year when it differs", function () {
+            const match = {
+                venue: "NeurIPS",
+                venueFull: "Neural Information Processing Systems",
+                year: "2017",
+                note: "Accepted @ NeurIPS 2017 -- [dblp.org]",
+                bibtex: "@inproceedings{a, title={T}}",
+                doi: "10.5555/3295222.3295349",
+                status: 200,
+            };
+            expect(publishedFields(preprint("T", "2016"), match)).toEqual({
+                venue: "NeurIPS",
+                venueFull: "Neural Information Processing Systems",
+                year: "2017",
+                note: "Accepted @ NeurIPS 2017 -- [dblp.org]",
+                bibtex: "@inproceedings{a, title={T}}",
+                doi: "10.5555/3295222.3295349",
+            });
+            const paper = { ...preprint("T", "2017"), note: "mine", doi: "10.1/mine" };
+            expect(
+                publishedFields(paper, { ...match, venueFull: undefined, doi: "x" }),
+            ).toEqual({ venue: "NeurIPS", bibtex: "@inproceedings{a, title={T}}" });
+        });
+
+        it("looks for papers with no venue yet, never a website's", function () {
+            expect(isUnpublished({ source: "arxiv", venue: "" })).toBe(true);
+            expect(isUnpublished({ source: "arxiv", venue: "NeurIPS" })).toBe(false);
+            expect(isUnpublished({ source: "website", venue: "" })).toBe(false);
         });
     });
 

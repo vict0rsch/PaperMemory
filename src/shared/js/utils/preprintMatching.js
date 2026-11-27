@@ -1,4 +1,5 @@
-// Preprint / publication discovery helpers (used by paper.js, background, bibMatcher, options).
+// Preprint / publication discovery helpers (used by paper.js, background, bibMatcher, options,
+// fullMemory).
 import {
     log,
     info,
@@ -304,7 +305,8 @@ export const tryDBLP = async (paper, toBackground) => {
         return await sendMessageToBackground({ type: "try-dblp", paper });
     }
     try {
-        if (!titleKey(paper.title) || !asciiKey(paper.title)) return {};
+        // nothing its index can look for: no match, without asking (not a failure)
+        if (!titleKey(paper.title) || !asciiKey(paper.title)) return { status: 200 };
         const { data, status } = await fetchJSONRetry(
             `${DBLP_SPARQL}?query=${encodeURIComponent(dblpQuery(paper.title))}`,
             { headers: { Accept: "application/sparql-results+json" } },
@@ -570,3 +572,63 @@ export const tryPreprintMatch = async (paper) => {
 
     return { note, venue, venueFull, bibtex, doi };
 };
+
+/**
+ * A paper whose published version can be looked for: no publication venue yet, and not a
+ * website (options' Check preprints, fullMemory's Unpublished filter and Find published
+ * version)
+ * @param {object} paper
+ * @returns {boolean}
+ */
+export const isUnpublished = (paper) => !paper.venue && paper.source !== "website";
+
+// asked one after the other, in this order; the first one that finds a publication wins
+const PUBLISHED_SOURCES = [
+    ["dblp.org", tryDBLP],
+    ["crossref.org", tryCrossRef],
+    ["semanticscholar.org", trySemanticScholar],
+    ["openalex.org", tryOpenAlex],
+];
+
+/**
+ * A paper's published version, looked up on each service in turn (each request has the
+ * MATCH_TIMEOUT deadline)
+ * @param {object} paper
+ * @param {(name: string) => void} [onProvider] Gets each service's name before it is asked
+ * @returns {Promise<{match?: object, source?: string, failed: string[]}>} The first match and
+ *   the service that found it; `failed`: the services asked that gave no answer (no
+ *   response, a timeout) or an error status (e.g. 429), unlike those answering no match
+ */
+export const findPublished = async (paper, onProvider = () => {}) => {
+    const failed = [];
+    for (const [name, find] of PUBLISHED_SOURCES) {
+        onProvider(name);
+        const match = await find(paper);
+        if (match?.venue) return { match, source: name, failed };
+        if (!/^2\d\d$/.test(String(match?.status))) failed.push(name);
+    }
+    return { failed };
+};
+
+/**
+ * What accepting a published version writes on the paper (options' Accept, fullMemory's
+ * Apply): its venue, full venue and BibTeX, the publication's year when it differs, a note
+ * and a DOI only where the paper has none
+ * @param {object} paper The paper the match was found for
+ * @param {object} match findPublished's match
+ * @returns {object} The fields, without the empty ones
+ */
+export const publishedFields = (paper, match) =>
+    Object.fromEntries(
+        Object.entries({
+            venue: match.venue,
+            venueFull: match.venueFull,
+            year:
+                match.year &&
+                String(match.year) !== String(paper.year) &&
+                String(match.year),
+            note: !paper.note && match.note,
+            bibtex: match.bibtex,
+            doi: !paper.doi && validDoi(match.doi),
+        }).filter(([, v]) => v),
+    );
