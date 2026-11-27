@@ -56,6 +56,74 @@ describe("Options page", function () {
         );
     const waitForStorage = (fn, arg) =>
         page.waitForFunction(fn, { timeout: 5000, polling: 100 }, arg);
+    /** Clicks a button and returns the files it downloaded: [{name, text}] */
+    const downloadsOf = async (selector) => {
+        await page.evaluate(() => {
+            window.__files = [];
+            HTMLAnchorElement.prototype.click = async function () {
+                if (this.download)
+                    window.__files.push({
+                        name: this.download,
+                        text: await (await fetch(this.href)).text(),
+                    });
+            };
+        });
+        await page.click(selector);
+        await page.waitForFunction(() => window.__files.length > 0);
+        return page.evaluate(() => window.__files);
+    };
+
+    it("exports BibTeX (.bib and .json) of a Memory that was synced (__syncId), whole", async function () {
+        const synced = await storageGet("papers");
+        synced.__syncId = "Chrome-123"; // what a sync leaves in the Memory
+        // "#", "%" and quotes: a data: URL cut the file at "#" and lost the quotes
+        synced["Arxiv-1703.10593"].bibtex =
+            '@article{zhu2017,\n  title = {G{\\"o}del #1 at 50\\%},\n  author = {Jun-Yan Zhu},\n  year = {2017},\n  url = {https://example.com/a%20b#x}\n}';
+        await storageSet({ papers: synced });
+        await openOptions("#data");
+        const [bib] = await downloadsOf("#download-bibtex-plain");
+        expect(bib.name).toMatch(/^PaperMemory-bibtex-.*\.bib$/);
+        expect(bib.text.match(/^@/gm)).toHaveLength(3);
+        expect(bib.text).toContain('G{\\"o}del #1 at 50\\%');
+        expect(bib.text).toContain("https://example.com/a%20b#x");
+        const [json] = await downloadsOf("#download-bibtex-json");
+        expect(Object.keys(JSON.parse(json.text)).sort()).toEqual(
+            Object.keys(papers)
+                .filter((k) => !k.startsWith("__"))
+                .sort(),
+        );
+    });
+
+    /** Chooses a file with this text as the backup; returns the downloads it caused */
+    const restoreWith = async (text) => {
+        await page.evaluate(() => {
+            window.__downloads = [];
+            HTMLAnchorElement.prototype.click = function () {
+                if (this.download) window.__downloads.push(this.download);
+            };
+        });
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-restore-"));
+        const file = path.join(dir, "backup.json");
+        fs.writeFileSync(file, text);
+        try {
+            const [chooser] = await Promise.all([
+                page.waitForFileChooser(),
+                page.click("#overwrite-choose"),
+            ]);
+            await chooser.accept([file]);
+            await page.waitForFunction(
+                () =>
+                    document
+                        .getElementById("overwriteFeedback")
+                        .classList.contains("is-error") ||
+                    document.getElementById("o-dialog").open,
+                { timeout: 5000 },
+            );
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+        return page.evaluate(() => window.__downloads);
+    };
     const confirmDialog = async (value = "ok") => {
         await page.waitForSelector("#o-dialog[open]");
         await page.click(`#o-dialog-foot button[value="${value}"]`);
@@ -577,44 +645,6 @@ describe("Options page", function () {
     });
 
     describe("Exports", function () {
-        /** Clicks a button and returns the files it downloaded: [{name, text}] */
-        const downloadsOf = async (selector) => {
-            await page.evaluate(() => {
-                window.__files = [];
-                HTMLAnchorElement.prototype.click = async function () {
-                    if (this.download)
-                        window.__files.push({
-                            name: this.download,
-                            text: await (await fetch(this.href)).text(),
-                        });
-                };
-            });
-            await page.click(selector);
-            await page.waitForFunction(() => window.__files.length > 0);
-            return page.evaluate(() => window.__files);
-        };
-
-        it("exports BibTeX (.bib and .json) of a Memory that was synced (__syncId), whole", async function () {
-            const synced = await storageGet("papers");
-            synced.__syncId = "Chrome-123"; // what a sync leaves in the Memory
-            // "#", "%" and quotes: a data: URL cut the file at "#" and lost the quotes
-            synced["Arxiv-1703.10593"].bibtex =
-                '@article{zhu2017,\n  title = {G{\\"o}del #1 at 50\\%},\n  author = {Jun-Yan Zhu},\n  year = {2017},\n  url = {https://example.com/a%20b#x}\n}';
-            await storageSet({ papers: synced });
-            await openOptions("#data");
-            const [bib] = await downloadsOf("#download-bibtex-plain");
-            expect(bib.name).toMatch(/^PaperMemory-bibtex-.*\.bib$/);
-            expect(bib.text.match(/^@/gm)).toHaveLength(3);
-            expect(bib.text).toContain('G{\\"o}del #1 at 50\\%');
-            expect(bib.text).toContain("https://example.com/a%20b#x");
-            const [json] = await downloadsOf("#download-bibtex-json");
-            expect(Object.keys(JSON.parse(json.text)).sort()).toEqual(
-                Object.keys(papers)
-                    .filter((k) => !k.startsWith("__"))
-                    .sort(),
-            );
-        });
-
         it("export by tag: ↵ on a tag typed exactly adds it, not its near-duplicate", async function () {
             await openOptions("#export-by-tag");
             await page.click("#export-tags-field input");
@@ -764,36 +794,6 @@ describe("Options page", function () {
             }
         });
 
-        /** Chooses a file with this text as the backup; returns the downloads it caused */
-        const restoreWith = async (text) => {
-            await page.evaluate(() => {
-                window.__downloads = [];
-                HTMLAnchorElement.prototype.click = function () {
-                    if (this.download) window.__downloads.push(this.download);
-                };
-            });
-            const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-restore-"));
-            const file = path.join(dir, "backup.json");
-            fs.writeFileSync(file, text);
-            try {
-                const [chooser] = await Promise.all([
-                    page.waitForFileChooser(),
-                    page.click("#overwrite-choose"),
-                ]);
-                await chooser.accept([file]);
-                await page.waitForFunction(
-                    () =>
-                        document
-                            .getElementById("overwriteFeedback")
-                            .classList.contains("is-error") ||
-                        document.getElementById("o-dialog").open,
-                    { timeout: 5000 },
-                );
-            } finally {
-                fs.rmSync(dir, { recursive: true, force: true });
-            }
-            return page.evaluate(() => window.__downloads);
-        };
         const invalid = {
             "a list": () => "[]",
             "tags: 42": () => {
@@ -826,6 +826,90 @@ describe("Options page", function () {
                 expect(await page.evaluate(() => ({}).polluted)).toBe(undefined);
             });
         }
+    });
+
+    describe("Automatic backups", function () {
+        const small = (n, version) => {
+            const b = { __dataVersion: version };
+            for (let i = 0; i < n; i++) {
+                const id = `Arxiv-1703.1059${i}`;
+                b[id] = { ...structuredClone(papers["Arxiv-1703.10593"]), id };
+            }
+            return b;
+        };
+        const rows = () =>
+            page.$$eval("#backups-list li", (lis) =>
+                lis.map((li) => ({
+                    kind: li.querySelector(".o-backup-kind").textContent,
+                    when: li.querySelector(".o-backup-when").textContent,
+                    count: li.querySelector(".o-backup-count").textContent,
+                    label: li.querySelector("button").getAttribute("aria-label"),
+                })),
+            );
+
+        it("says so when there is none", async function () {
+            // opening the page makes the first weekly backup: empty it while open
+            await openOptions("#automatic-backups");
+            await storageSet({ weeklyBackups: {}, papersBackup: {} });
+            await page.waitForFunction(
+                () => document.querySelectorAll("#backups-list li").length === 0,
+                { timeout: 5000 },
+            );
+            expect(await visible("#backups-empty")).toBe(true);
+            expect(await visible("#backups-hint")).toBe(false);
+        });
+
+        it("lists weekly then before-update backups, newest first, and downloads each", async function () {
+            // in the future: opening the page makes a weekly backup if the latest is 7 days old
+            const older = new Date(2090, 10, 13, 10).toString();
+            const newer = new Date(2090, 10, 20, 10).toString();
+            await storageSet({
+                weeklyBackups: { [older]: small(1, 10004), [newer]: small(3, 10004) },
+                papersBackup: { 10002: small(1, 10002), 10004: small(2, 10004) },
+            });
+            await openOptions("#automatic-backups");
+            const day = (d) => new Date(d).toLocaleDateString();
+            const shown = await rows();
+            expect(shown.map(({ label, ...r }) => r)).toEqual([
+                { kind: "Weekly", when: day(newer), count: "3 papers" },
+                { kind: "Weekly", when: day(older), count: "1 paper" },
+                { kind: "Before update", when: "format 10004", count: "2 papers" },
+                { kind: "Before update", when: "format 10002", count: "1 paper" },
+            ]);
+            expect(shown[0].label).toBe(`Download the weekly backup, ${day(newer)}`);
+            expect(await visible("#backups-empty")).toBe(false);
+            expect(await visible("#backups-hint")).toBe(true);
+
+            const names = [];
+            for (const i of [0, 2]) {
+                const [file] = await downloadsOf(
+                    `#backups-list li:nth-child(${i + 1}) button`,
+                );
+                names.push(file.name);
+                expect(Object.keys(JSON.parse(file.text)).length).toBe(i ? 3 : 4);
+                // what "Replace your Memory from a backup" accepts
+                const downloads = await restoreWith(file.text);
+                expect(downloads.length).toBe(1);
+                expect(await page.$eval("#o-dialog", (d) => d.open)).toBe(true);
+                await confirmDialog("");
+            }
+            expect(names).toEqual([
+                "PaperMemory-weekly-backup-2090-11-20.json",
+                "PaperMemory-before-update-backup-format-10004.json",
+            ]);
+        });
+
+        it("refreshes when a backup is made while the page is open", async function () {
+            await storageSet({ weeklyBackups: {}, papersBackup: {} });
+            await openOptions("#automatic-backups");
+            await storageSet({
+                weeklyBackups: { [new Date().toString()]: small(1, 10004) },
+            });
+            await page.waitForFunction(
+                () => document.querySelectorAll("#backups-list li").length === 1,
+                { timeout: 5000 },
+            );
+        });
     });
 
     describe("Sync", function () {
@@ -2273,6 +2357,9 @@ describe("Options page", function () {
                         ["Turn on", "pm-btn pm-btn-danger-solid"],
                     ],
                 });
+                expect(
+                    await p.$eval("#o-dialog-body a", (a) => a.getAttribute("href")),
+                ).toBe("#automatic-backups");
                 await p.click('#o-dialog-foot button[value=""]');
                 await p.waitForFunction(
                     () => !document.getElementById("o-dialog").open,

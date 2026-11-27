@@ -387,7 +387,9 @@ The single domain entity. It is a plain object validated (and defaulted) by
 
 The `papers` key holds an `{ id → paper }` map plus a `__dataVersion` sentinel.
 Other top-level keys: `prefs`/menu checks, `autoTags`, `ignoreSources`,
-`urlHashToId`, sync state, and periodic backups. Agent access adds `agentAccess`
+`urlHashToId`, sync state, and automatic backups (`weeklyBackups`, keyed by date, and
+`papersBackup`, keyed by `__dataVersion`, taken before a migration), which the options
+page's "Automatic backups" block lists and downloads (`src/options/io.js`). Agent access adds `agentAccess`
 (`{enabled}`), `agentLibrary` (`{libraryId}`), `agentClients` (paired clients: name,
 secret hash, timestamps, and `deleteProjectAdditions`, the switch only the options page
 sets), `agentProjects` (`{[projectHash]: {label, tag, createdAt}}`),

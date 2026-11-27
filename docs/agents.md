@@ -404,7 +404,7 @@ Turn the switch off at any time: it takes effect at once, without a confirmation
 
 !!! warning "Turn it on with care"
 
-    A mistaken agent, or one tricked by a web page it read, could delete these papers without asking you. Deleted papers can only be recovered from a backup.
+    A mistaken agent, or one tricked by a web page it read, could delete these papers without asking you. Deleted papers can only be recovered from a backup (options page, _Automatic backups_).
 
 ## Projects
 

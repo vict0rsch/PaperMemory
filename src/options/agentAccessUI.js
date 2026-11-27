@@ -36,6 +36,14 @@ const element = (tag, className, ...children) => {
     return el;
 };
 
+// link to the Automatic backups block: closes the dialog it is shown in, then goes there
+const automaticBackupsLink = () => {
+    const link = element("a", "", "Automatic backups");
+    link.href = "#automatic-backups";
+    link.addEventListener("click", () => $("o-dialog").close());
+    return link;
+};
+
 // -------------------------------
 // -----  Toggle and status  -----
 // -------------------------------
@@ -128,7 +136,13 @@ const onDeleteSwitchClick = async (event, clientId, clientName) => {
                 element("bdi", "", clientName),
                 " will be able to delete papers agents added to its projects, including ones you've reviewed and edited. A mistaken agent, or one tricked by a web page it read, could remove them without asking you.",
             ),
-            "Deleted papers can only be recovered from a backup (Settings → Automatic backups).",
+            element(
+                "p",
+                "",
+                "Deleted papers can only be recovered from a backup (Settings → ",
+                automaticBackupsLink(),
+                ").",
+            ),
         ],
         confirm: "Turn on",
         danger: true,
