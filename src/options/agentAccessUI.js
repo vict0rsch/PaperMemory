@@ -1,6 +1,7 @@
 // ES Module imports
 import { getStorage, setStorage } from "@pmu/data.js";
 import { sendMessageToBackground } from "@pmu/functions.js";
+import { confirmDialog } from "@pm/options/dialog.js";
 import {
     PROTOCOL_MIN,
     PROTOCOL_MAX,
@@ -101,9 +102,46 @@ const onToggleClick = (event) => {
 // -----  Paired clients  -----
 // ----------------------------
 
-// a Paired client and its Revoke button: the list is shown again when the background
-// has written the change
-const makeClientRow = ([clientId, { clientName, pairedAt }]) => {
+// a client's switch that lets it delete the papers agents added to its Projects:
+// turning it on asks first, and is written only once the user confirms; turning it off
+// is written at once. The background writes it (deleteProjectAdditions), then the list
+// is shown again
+const onDeleteSwitchClick = async (event, clientId, clientName) => {
+    const toggle = event.target;
+    const send = (enabled) =>
+        sendMessageToBackground({
+            type: "agent-delete-project-additions",
+            clientId,
+            enabled,
+        });
+    if (!toggle.checked) {
+        if (!(await send(false))) toggle.checked = true;
+        return;
+    }
+    event.preventDefault(); // it stays off until the background has written it
+    const confirmed = await confirmDialog({
+        title: "Let this agent delete papers you've reviewed?",
+        body: [
+            element(
+                "p",
+                "",
+                element("bdi", "", clientName),
+                " will be able to delete papers agents added to its projects, including ones you've reviewed and edited. A mistaken agent, or one tricked by a web page it read, could remove them without asking you.",
+            ),
+            "Deleted papers can only be recovered from a backup (Settings → Automatic backups).",
+        ],
+        confirm: "Turn on",
+        danger: true,
+    });
+    if (confirmed) await send(true);
+};
+
+// a Paired client, in a group named after it: its Revoke button, and its switch. The
+// list is shown again when the background has written a change
+const makeClientRow = ([
+    clientId,
+    { clientName, pairedAt, deleteProjectAdditions },
+]) => {
     const revoke = element("button", "pm-btn pm-btn-sm", "Revoke");
     revoke.type = "button";
     revoke.addEventListener("click", async () => {
@@ -114,28 +152,69 @@ const makeClientRow = ([clientId, { clientName, pairedAt }]) => {
         });
         if (!revoked) revoke.disabled = false;
     });
-    return element(
+    // bdi: the name's text direction cannot change the text around it
+    const name = element("bdi", "", clientName);
+    name.id = `agent-client-${clientId}`;
+    const toggle = element("input", "pm-toggle");
+    toggle.type = "checkbox";
+    toggle.id = `agent-delete-${clientId}`;
+    toggle.checked = deleteProjectAdditions === true;
+    toggle.addEventListener("click", (event) =>
+        onDeleteSwitchClick(event, clientId, clientName),
+    );
+    const group = element(
         "div",
-        "pm-row o-row",
+        "o-agent-client",
         element(
             "div",
-            "pm-row-text",
-            // bdi: the name's text direction cannot change the text around it
-            element("div", "pm-row-label", element("bdi", "", clientName)),
+            "pm-row o-row",
             element(
                 "div",
-                "pm-row-help",
-                `Paired on ${new Date(pairedAt).toLocaleDateString()}`,
+                "pm-row-text",
+                element("div", "pm-row-label", name),
+                element(
+                    "div",
+                    "pm-row-help",
+                    `Paired on ${new Date(pairedAt).toLocaleDateString()}`,
+                ),
             ),
+            revoke,
         ),
-        revoke,
+        element(
+            "label",
+            "pm-row o-row o-agent-permission",
+            element(
+                "span",
+                "pm-row-text",
+                element(
+                    "span",
+                    "pm-row-label",
+                    "Can delete papers agents added to its projects, even ones you've reviewed",
+                ),
+                element(
+                    "span",
+                    "pm-row-help",
+                    "Never the papers you added. When off, it can delete only the papers it added that you have not reviewed yet.",
+                ),
+            ),
+            toggle,
+        ),
     );
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-labelledby", name.id);
+    return group;
 };
 
-// in pairing order: the background adds each new client last
+// in pairing order: the background adds each new client last. The control that had the
+// focus keeps it (a switch's change, like an agent's change, rewrites agentClients)
 const showClients = (clients) => {
+    const list = $("agent-clients-list");
+    const focused = list.contains(document.activeElement)
+        ? document.activeElement.id
+        : "";
     const rows = Object.entries(clients ?? {}).map(makeClientRow);
-    $("agent-clients-list").replaceChildren(...rows);
+    list.replaceChildren(...rows);
+    if (focused) $(focused)?.focus();
     $("agent-clients-empty").hidden = rows.length > 0;
 };
 

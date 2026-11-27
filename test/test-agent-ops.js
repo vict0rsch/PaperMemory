@@ -16,10 +16,12 @@ import {
     flagForDeletion,
     makeProvenance,
     isOwnAddition,
+    isProjectAddition,
     checkRate,
     cleanAgentText,
     cleanClientName,
     cleanFolderName,
+    sha256Hex,
 } from "@pmu/agentOps.js";
 // the agent tools' copy, which names their credential files (Node built-ins only)
 import { cleanClientName as agentCleanClientName } from "../agent/src/libraries.mjs";
@@ -907,6 +909,72 @@ describe("agentOps.js", () => {
             expect(await isOwnAddition(makePaper(1), auth("c1", "s1", "p1"))).toBe(
                 false,
             );
+        });
+    });
+
+    describe("#isProjectAddition", () => {
+        const fields = {
+            clientName: "Claude Code",
+            projectLabel: "Demo",
+            reason: "Why",
+        };
+        const p1 = "project-key-1";
+        const addedIn = async (projectKey) => ({
+            provenance: await makeProvenance(
+                { clientId: "c1", sessionId: "s1", ...(projectKey && { projectKey }) },
+                fields,
+            ),
+        });
+
+        it("is true for a paper any agent added in the Project, reviewed or not", async () => {
+            const hash = await sha256Hex(p1);
+            const paper = await addedIn(p1);
+            expect(isProjectAddition(paper, hash)).toBe(true);
+            // what a release keeps (memoryQueue.js): the Project's hash, not the client's
+            const { clientName, addedAt, reason, projectLabel, projectHash } =
+                paper.provenance;
+            paper.provenance = {
+                clientName,
+                addedAt,
+                reason,
+                projectLabel,
+                projectHash,
+                releasedAt: "2026-01-02T00:00:00.000Z",
+            };
+            expect(isProjectAddition(paper, hash)).toBe(true);
+        });
+
+        it("is false in another Project, without a Project, and for a paper added without one", async () => {
+            const paper = await addedIn(p1);
+            expect(isProjectAddition(paper, await sha256Hex("project-key-2"))).toBe(
+                false,
+            );
+            expect(isProjectAddition(paper, undefined)).toBe(false);
+            expect(isProjectAddition(paper, null)).toBe(false);
+            const noProject = await addedIn();
+            expect(isProjectAddition(noProject, undefined)).toBe(false);
+            expect(isProjectAddition(noProject, await sha256Hex(p1))).toBe(false);
+        });
+
+        it("is false for the user's paper attached to the Project, and for one released before its Project's hash was kept", async () => {
+            const hash = await sha256Hex(p1);
+            // attach_paper gives it the Project's tag and membership, never a Provenance
+            const attached = makePaper(1, {
+                projectHashes: [hash],
+                tags: ["proj-demo"],
+            });
+            expect(isProjectAddition(attached, hash)).toBe(false);
+            const releasedBefore = makePaper(2, {
+                projectHashes: [hash],
+                provenance: {
+                    clientName: "Claude Code",
+                    addedAt: "2026-01-01T00:00:00.000Z",
+                    reason: "Why",
+                    projectLabel: "Demo",
+                    releasedAt: "2026-01-02T00:00:00.000Z",
+                },
+            });
+            expect(isProjectAddition(releasedBefore, hash)).toBe(false);
         });
     });
 

@@ -5,8 +5,8 @@ import { bibtexToString } from "@pmu/bibtexParser.js";
 import { urlToDoi } from "@pmu/urls.js";
 
 // Pure operations behind Agent access (see CONTEXT.md § Agent access): argument
-// bounds, Summaries, searches, Project tags, tag and note edits, Provenance and
-// Own additions. No chrome.* calls: callers read and write storage.
+// bounds, Summaries, searches, Project tags, tag and note edits, Provenance, Own
+// additions and Project additions. No chrome.* calls: callers read and write storage.
 
 const MAX_NOTE_LENGTH = 20000;
 const MAX_EXPORT_BYTES = 900000;
@@ -506,6 +506,18 @@ export const isOwnAddition = async (paper, auth) => {
     }
     return provenance.sessionHash === (await sha256Hex(auth.sessionId));
 };
+
+/**
+ * Is a paper a Project addition of a Project: added by an agent (any Paired client, in
+ * any Agent session) in that Project, reviewed by the user or not? A release keeps the
+ * Project's hash in its Provenance (memoryQueue.js); a paper attached to the Project
+ * has none of its own, and two stored records merged into one lose it.
+ * @param {object} paper The paper
+ * @param {string} [projectHash] The session's Project's hash (none without a Project)
+ * @returns {boolean} Whether the paper is a Project addition of that Project
+ */
+export const isProjectAddition = (paper, projectHash) =>
+    Boolean(projectHash) && paper.provenance?.projectHash === projectHash;
 
 /**
  * Count a mutating operation against its Paired client's limit of 30 per minute.

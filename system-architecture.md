@@ -197,7 +197,8 @@ port → `agentAccess.js` in the background → operation handlers.
   `agent` operations of the Memory's queue (`memoryQueue.js`, see _Concurrency_).
 - **`src/shared/js/utils/agentOps.js`**: pure operations (argument validation and
   bounds, client name cleaning, tag rules, search, Project papers, BibTeX export,
-  Provenance, ownership, rate check), no `chrome.*`, unit-tested in `test/test-agent-ops.js`.
+  Provenance, ownership: Own and Project additions, rate check), no `chrome.*`, unit-tested
+  in `test/test-agent-ops.js`.
 - **Ingest** (`src/background/agentIngest.js`): an agent-added paper runs the normal
   `addOrUpdatePaper` pipeline with its new `agent` parameter. Chrome's service worker
   has no `DOMParser`, so it runs in the **offscreen document**
@@ -224,7 +225,10 @@ port → `agentAccess.js` in the background → operation handlers.
   access toggle (requests the optional `nativeMessaging` and `notifications` permissions
   in the click's gesture), connection status (under "Connected", "Update available" when
   the Native host's version is older than `RECOMMENDED_AGENT_TOOLS_VERSION`) and the
-  **Paired clients** list with Revoke.
+  **Paired clients** list with Revoke and, under each client, its switch that lets it delete
+  the Project additions of the Projects it works in (`deleteProjectAdditions` in
+  `agentClients`, off by default; turning it on asks to confirm a warning; the background
+  writes it, taking it only from the options page in a tab, like a pairing decision).
   The pairing requests waiting for the user are listed, with Allow / Deny, when each asked,
   how many sessions wait for it and their folders, `Paired before, revoked on <date>` when
   a revoke record has that client's name, and what Deny does, in a card above
@@ -376,7 +380,7 @@ The single domain entity. It is a plain object validated (and defaulted) by
 | `favorite`, `favoriteDate`         | bool/string   | Starring                                              |
 | `count`, `addDate`, `lastOpenDate` | number/string | Visit tracking + sort keys                            |
 | `extras`                           | object        | Optional per-source overflow                          |
-| `provenance`                       | object        | Optional, Agent access: which client added the paper, why, when (hashes only, never the keys); released once the user reviews the paper (a page's `patch`, `addTags`, `removeTags`, `release` (Mark as reviewed) or a `merge` that is their edit; not a `visit`, the pipeline's `merge` and `patch` (`enrichment`), an agent's own writes or a `retag`): the client's name, reason, dates and Project label stay, with `releasedAt`, and the client id and hashes go. A page operation never writes it |
+| `provenance`                       | object        | Optional, Agent access: which client added the paper, why, when (hashes only, never the keys); released once the user reviews the paper (a page's `patch`, `addTags`, `removeTags`, `release` (Mark as reviewed) or a `merge` that is their edit; not a `visit`, the pipeline's `merge` and `patch` (`enrichment`), an agent's own writes or a `retag`): the client's name, reason, dates, Project label and `projectHash` (a Project addition) stay, with `releasedAt`, and the client id and session hash go (two stored records merged into one lose `projectHash` too). A page operation never writes it |
 | `projectHashes`                    | string[]      | Optional, Agent access: hashes of the Projects the paper belongs to |
 
 ### Storage layout (`chrome.storage.local`)
@@ -385,7 +389,8 @@ The `papers` key holds an `{ id → paper }` map plus a `__dataVersion` sentinel
 Other top-level keys: `prefs`/menu checks, `autoTags`, `ignoreSources`,
 `urlHashToId`, sync state, and periodic backups. Agent access adds `agentAccess`
 (`{enabled}`), `agentLibrary` (`{libraryId}`), `agentClients` (paired clients: name,
-secret hash, timestamps), `agentProjects` (`{[projectHash]: {label, tag, createdAt}}`),
+secret hash, timestamps, and `deleteProjectAdditions`, the switch only the options page
+sets), `agentProjects` (`{[projectHash]: {label, tag, createdAt}}`),
 `agentRevokes` (revoke records: `[{clientId, clientName, revokedAt}]`, the user's last 50
 revokes, oldest first) and `agentReopenOptions`; like every `agent*` key, the offscreen
 document's storage proxy never reads them. The pure operations live in `agentOps.js`. `unlimitedStorage` is requested so
@@ -588,7 +593,8 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
 - **Agent writes** run one job at a time in `agentAccess.js`; before each job it re-checks
   that Agent access is on and the client still authorized. Each change to papers is one
   `agent` operation of the Memory's queue (background only: it carries a function), which
-  checks the arguments, the note length and, for a deletion, ownership on the papers as
+  checks the arguments, the note length and, for a deletion, ownership (an Own addition,
+  or a Project addition for a client whose switch it reads then) on the papers as
   stored, in the same step that changes them, and refuses the change if the client was
   revoked or Agent access turned off since the job started. The `{ type: "memory" }`
   message route refuses `agent` operations and inline Memories, also inside a `batch`. An
@@ -597,10 +603,12 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
   the add created, an `agent` operation appends `Added by <client>: <reason>` to its note.
   A page's `patch`, `addTags`, `removeTags`, `release` (Mark as reviewed) or a `merge` that
   is the user's edit (the user reviewing a paper) releases the paper's Provenance
-  (`releasedAt`, without the client id and hashes); a `visit`, the pipeline's `merge` and
+  (`releasedAt`, without the client id and session hash; `projectHash` stays, so it is
+  still a Project addition); a `visit`, the pipeline's `merge` and
   `patch` (marked `enrichment`, as are the full-page Memory's Accept and Apply of a
   published version), the agent's own operations and `retag` keep it as it is. Two stored records of one
-  paper merged into one (`reconcileRecords`) are released: one may be the user's. `release`
+  paper merged into one (`reconcileRecords`) are released, without `projectHash`: one may be
+  the user's. `release`
   answers `changed: false`, and writes nothing, when there is nothing to release.
   The queue ignores `provenance` in a page's fields and papers, so no page sets or
   un-releases one.

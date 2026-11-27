@@ -141,7 +141,8 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   papers (forced **Review tag**, **Provenance** and, in the note of a paper the add stores, a
   line `Added by <client>: <reason>`; a paper already in the Memory is only attached),
   attaching papers to a Project, adding tags,
-  appending notes, applying a **Deletion flag**, and deleting **Own additions**.
+  appending notes, applying a **Deletion flag**, and deleting **Own additions** (and, for a
+  client the user lets, **Project additions**: see below).
 - **A refused credential pairs again at once, and the agent is told why.** When PaperMemory
   answers `unauthorized`, the MCP server deletes that credential (only if its file still holds
   it: another call, of this Agent session or another, may have paired again meanwhile; the
@@ -227,7 +228,8 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   Two stored records of one paper merged into one are released, as one may be the user's.
   A released Provenance keeps who added the paper, when, why and for which
   Project label, with the time of the release (`releasedAt`), and drops the client id and
-  hashes, so the agent's reason is not lost. A paper the user has reviewed is no
+  the session hash, so the agent's reason is not lost; it keeps the Project key's hash
+  (see *Project additions* below). A paper the user has reviewed is no
   longer an Own addition: its client can only flag it. No page operation can write a
   Provenance or undo a release: the Memory queue ignores `provenance` in a page's fields and
   papers. The reason is also visible: an add that stores a new paper appends
@@ -241,6 +243,22 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   an opaque per-process id the model never sees. Provenance stores only hashes of these keys,
   so a synced Gist or an export does not reveal them. Another client in the same Project can
   only flag.
+- **Project additions: the user can let a client delete more (amendment).** Each Paired
+  client has a switch in the options page, off by default, also for a client paired again
+  after a revoke (a new client). On, that client may also delete, in the Project it works
+  in, any **Project addition**: a paper any agent added in that Project, reviewed or not.
+  A release keeps the Project key's hash (`projectHash`) in the Provenance for this: only
+  an agent's add writes it, and no page operation can set it. The Project memberships
+  (`projectHashes`) cannot serve: an attach adds to them, and an agent can attach any paper
+  of the Memory, so letting it delete "any paper of its Project" would let it attach, then
+  delete, the whole Memory; rejected. Two stored records merged into one lose the hash (one
+  may be the user's), and a paper reviewed before releases kept it stays protected.
+  Without a Project the switch widens nothing. The background takes the switch only from
+  the options page in a tab, like a pairing decision, and reads it when the deletion is
+  made; turning it on asks the user to confirm a warning (a mistaken or prompt-injected
+  agent could delete reviewed papers without asking), turning it off does not. Agents
+  never read it, and `get_project` does not report it: a refused deletion's
+  `not-own-addition` message, PaperMemory's fixed text, names the rule that applied.
 - **Projects are visible as tags.** Each Project gets a **Project tag** `proj-<slug>` fixed at
   its first add or attach (never on a read), so the user can filter a Project's bibliography
   in PaperMemory today; agents can list a Project's papers, attach existing papers to it (tag
@@ -271,8 +289,9 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   can run shell commands. An injected agent can therefore start `papermemory-mcp serve` from
   another folder under any client name, or read the salt and credential files, and then act
   as any paired client (it can read every credential file) in any Project: in the worst case
-  it deletes any client's **Own additions**. The bound holds: it can delete only
-  agent-added papers, never user-added ones, which it can only flag. "Not model-controllable" applies to tool arguments, not to an
+  it deletes any client's **Own additions** and, once the user turned on any client's
+  switch, the **Project additions** of every Project, reviewed or not. The bound holds: it
+  can delete only agent-added papers, never user-added ones, which it can only flag. "Not model-controllable" applies to tool arguments, not to an
   agent that escapes them through its shell.
 - **Parsing needs a DOM.** 16 of 34 sources parse HTML with `DOMParser`, which Chrome's service
   worker lacks. On Chrome, agent-requested adds run the existing `addOrUpdatePaper` in an

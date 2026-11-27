@@ -24,6 +24,7 @@ import {
     flagForDeletion,
     makeProvenance,
     isOwnAddition,
+    isProjectAddition,
     checkRate,
     removeControlChars,
     cleanClientName,
@@ -46,7 +47,7 @@ export const PROTOCOL_MAX = 1;
 // the agent tools (papermemory-mcp) version PaperMemory recommends: older tools that
 // share a protocol version keep working, and the user is told an update is available.
 // Raise it only once that version is published on npm
-export const RECOMMENDED_AGENT_TOOLS_VERSION = "0.1.3";
+export const RECOMMENDED_AGENT_TOOLS_VERSION = "0.1.4";
 
 const HOST_NAME = "org.papermemory.agent";
 const KEEPALIVE_ALARM = "pm-agent-keepalive";
@@ -268,6 +269,16 @@ const revokeClient = async (clientId, byUser) => {
         delete clients[clientId];
     });
 };
+
+// the user's choice, with a client's switch in the options page: may it delete the
+// Project additions of the Projects it works in, reviewed or not (deletePaper)? Only
+// `enabled: true` turns it on. Revoking the client removes it: paired again, it is off
+const setDeleteProjectAdditions = (clientId, enabled) =>
+    updateClients((clients) => {
+        if (clients.hasOwnProperty(clientId)) {
+            clients[clientId].deleteProjectAdditions = enabled;
+        }
+    });
 
 // check the auth fields the MCP server sets, like arguments (bad-args), and remove
 // control characters from the Project label and folder name, which are stored
@@ -558,15 +569,29 @@ const editPaper = async (job, change) => {
     return outcome;
 };
 
-// delete_paper: only an Own addition, checked on the paper as stored (changeMemory)
+// delete_paper: an Own addition or, for a client the user lets (its switch in the
+// options page, deleteProjectAdditions), a Project addition of the session's Project;
+// without a Project, the switch widens nothing. Checked on the paper and the client as
+// stored (changeMemory)
 const deletePaper = async (job) => {
     const outcome = await changeMemory(async (papers) => {
         const invalid = validateArgs(job.op, job.args, papers);
         if (invalid) return { error: invalid };
-        if (!(await isOwnAddition(papers[job.args.id], job.auth))) {
+        const paper = papers[job.args.id];
+        const clients = (await getStorage("agentClients")) ?? {};
+        const wider =
+            Boolean(job.projectHash) &&
+            clients.hasOwnProperty(job.auth.clientId) &&
+            clients[job.auth.clientId].deleteProjectAdditions === true;
+        if (
+            !(await isOwnAddition(paper, job.auth)) &&
+            !(wider && isProjectAddition(paper, job.projectHash))
+        ) {
             return failure(
                 "not-own-addition",
-                "You did not add this paper in this project: use flag_for_deletion",
+                wider
+                    ? "You can delete only papers agents added in this project: use flag_for_deletion"
+                    : "You did not add this paper in this project, or the user reviewed it: use flag_for_deletion",
             );
         }
         const refused = refusal(job);
@@ -1151,6 +1176,17 @@ const onExtensionMessage = (message, sender, sendResponse) => {
         typeof message.clientId === "string"
     ) {
         revokeClient(message.clientId, true).then(
+            () => sendResponse(true),
+            () => sendResponse(false),
+        );
+        return true;
+    } else if (
+        message.type === "agent-delete-project-additions" &&
+        // like a pairing decision: only from the options page in a tab
+        isValidPairSender(sender) &&
+        typeof message.clientId === "string"
+    ) {
+        setDeleteProjectAdditions(message.clientId, message.enabled === true).then(
             () => sendResponse(true),
             () => sendResponse(false),
         );
