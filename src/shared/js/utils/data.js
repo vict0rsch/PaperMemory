@@ -477,17 +477,18 @@ export const weeklyBackup = async () => {
 
     const today = new Date();
     // older to newer
-    const backupDates = Object.keys(backups)
-        .map((k) => new Date(k))
-        .sort((a, b) => a.getTime() - b.getTime());
-    if (backupDates.length > 0) {
-        const latestBackup = backupDates[backupDates.length - 1];
+    // (the keys are kept as stored: a date's toString() changes with the time zone)
+    const backupKeys = Object.keys(backups).sort(
+        (a, b) => new Date(a).getTime() - new Date(b).getTime(),
+    );
+    if (backupKeys.length > 0) {
+        const latestBackup = new Date(backupKeys[backupKeys.length - 1]);
         if (dateDiffInDays(latestBackup, today) < 7) return;
     }
 
     let newBackups = {};
-    for (const date of backupDates.reverse().slice(0, 5)) {
-        newBackups[date.toString()] = backups[date.toString()];
+    for (const key of backupKeys.reverse().slice(0, 5)) {
+        newBackups[key] = backups[key];
     }
     newBackups[today.toString()] = (await getStorage("papers")) ?? {};
     setStorage("weeklyBackups", newBackups);

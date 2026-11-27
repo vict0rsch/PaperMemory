@@ -16,6 +16,7 @@ import {
     sendMessageToBackground,
 } from "@pmu/functions.js";
 import { mergePapers } from "@pmu/paper.js";
+import { releaseMergedProvenance } from "@pmu/memoryQueue.js";
 import {
     shouldSync,
     getGist,
@@ -205,12 +206,14 @@ const startSync = async () => {
             for (const key of Object.keys(localPapers)) {
                 if (key === "__dataVersion") continue;
                 merged[key] = data[key]
-                    ? mergePapers({
-                          newPaper: data[key],
-                          oldPaper: localPapers[key],
-                          overwrites: [],
-                          syncMerge: true,
-                      })
+                    ? releaseMergedProvenance(
+                          mergePapers({
+                              newPaper: data[key],
+                              oldPaper: localPapers[key],
+                              overwrites: [],
+                              syncMerge: true,
+                          }),
+                      )
                     : localPapers[key];
             }
             for (const key of Object.keys(data)) {

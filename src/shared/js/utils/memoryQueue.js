@@ -117,9 +117,13 @@ const visit = (paper) => {
     return paper;
 };
 
+// keys a patch must not set: `__proto__` would give the paper an inherited Provenance
+const UNSAFE_KEYS = ["__proto__", "constructor", "prototype"];
+
 /** Sets `fields` on `paper`; keys in `ifEmpty` only when the paper has no value for them */
 const setFields = (paper, fields = {}, ifEmpty = []) => {
     for (const [key, value] of Object.entries(fields)) {
+        if (UNSAFE_KEYS.includes(key)) continue;
         if (ifEmpty.includes(key) && paper[key]) continue;
         paper[key] = value;
     }
@@ -215,12 +219,17 @@ export const reconcileRecords = (published, other) => {
         ...new Set([...(published.projectHashes ?? []), ...(other.projectHashes ?? [])]),
     ];
     if (projectHashes.length) out.projectHashes = projectHashes;
-    releaseProvenance(out);
-    if (out.provenance?.projectHash) {
-        const { projectHash, ...provenance } = out.provenance;
-        out.provenance = provenance;
+    return releaseMergedProvenance(out);
+};
+
+/** Two records merged into one: any Provenance is released and loses `projectHash` */
+export const releaseMergedProvenance = (paper) => {
+    releaseProvenance(paper);
+    if (paper.provenance?.projectHash) {
+        const { projectHash, ...provenance } = paper.provenance;
+        paper.provenance = provenance;
     }
-    return out;
+    return paper;
 };
 
 /**

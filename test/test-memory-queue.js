@@ -641,6 +641,38 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(chrome.store.papers.mine.venue).toBe("NeurIPS");
     });
 
+    it("a patch cannot set the paper's prototype to give it an inherited Provenance", async () => {
+        chrome.store.papers = { user: paper("user") };
+        chrome.store.papersRevision = 1;
+        const provenance = { clientName: "x", addedAt: "2025-01-01", reason: "r" };
+        const fields = JSON.parse(
+            `{"__proto__": {"provenance": ${JSON.stringify(provenance)}}, "constructor": 1, "prototype": 2, "venue": "NeurIPS"}`,
+        );
+        await q.runMemoryOp({ op: "patch", id: "user", fields });
+        await q.runMemoryOp({ op: "release", id: "user" });
+        const stored = chrome.store.papers.user;
+        expect(stored.venue).toBe("NeurIPS");
+        expect(Object.getPrototypeOf(stored)).toBe(Object.prototype);
+        expect(Object.hasOwn(stored, "constructor")).toBe(false);
+        expect(Object.hasOwn(stored, "prototype")).toBe(false);
+        expect(stored.provenance).toBeUndefined();
+    });
+
+    it("the weekly backup keeps the 5 newest backups under their stored keys", async () => {
+        const keys = [1, 2, 3, 4, 5, 6].map((n) => `2026-0${n}-01T00:00:00.000Z`);
+        chrome.store.papers = { a: paper("a") };
+        chrome.store.weeklyBackups = Object.fromEntries(
+            keys.map((k, i) => [k, { backup: paper(`b${i}`) }]),
+        );
+        await PMUtils.data.weeklyBackup();
+        await new Promise((r) => setTimeout(r, 20));
+        const kept = Object.keys(chrome.store.weeklyBackups);
+        expect(kept).toHaveLength(6);
+        expect(kept.slice(0, 5).sort()).toEqual(keys.slice(1).sort());
+        expect(chrome.store.weeklyBackups[keys[5]].backup.id).toBe("b5");
+        expect(chrome.store.weeklyBackups[kept[5]].a.id).toBe("a");
+    });
+
     it("a message cannot carry an agent change or an inline Memory, even in a batch; a page's replace still can", async () => {
         chrome.store.papers = { a: paper("a") };
         chrome.store.papersRevision = 3;

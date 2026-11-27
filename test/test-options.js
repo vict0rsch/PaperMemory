@@ -899,6 +899,23 @@ describe("Options page", function () {
             ]);
         });
 
+        it("skips an entry that is not an object, and downloads the backup as stored when clicked", async function () {
+            const when = new Date(2090, 10, 20, 10).toString();
+            await storageSet({
+                weeklyBackups: {
+                    [when]: small(2, 10004),
+                    [new Date(2090, 10, 13).toString()]: "damaged",
+                },
+                papersBackup: { 10002: null },
+            });
+            await openOptions("#automatic-backups");
+            expect((await rows()).map((r) => r.count)).toEqual(["2 papers"]);
+            // changed after the page listed it: the click reads the current backup
+            await storageSet({ weeklyBackups: { [when]: small(4, 10004) } });
+            const [file] = await downloadsOf("#backups-list li:nth-child(1) button");
+            expect(Object.keys(JSON.parse(file.text)).length).toBe(5);
+        });
+
         it("refreshes when a backup is made while the page is open", async function () {
             await storageSet({ weeklyBackups: {}, papersBackup: {} });
             await openOptions("#automatic-backups");
@@ -1051,6 +1068,108 @@ describe("Options page", function () {
                 );
                 expect(types).not.toContain("writeSync");
                 expect(await storageGet("papers")).toEqual(before);
+            } finally {
+                await page.removeScriptToEvaluateOnNewDocument(stub.identifier);
+                await storageSet({ syncPAT: "", syncState: false, syncTest: false });
+            }
+        });
+    });
+
+    describe("Sync: first sync, Merge both", function () {
+        it("releases the Provenance of records merged from both sides, and leaves the others alone", async function () {
+            const A = "Arxiv-1703.10593";
+            const J = "JMLR-2012_bergstra12a";
+            const R = "RSC-DigitalDiscovery_d2dd00066k";
+            const G = "Arxiv-1703.10594";
+            const prov = (clientName) => ({
+                clientName,
+                addedAt: "2025-01-01T00:00:00.000Z",
+                reason: "test",
+                projectHash: `hash-${clientName}`,
+            });
+            const local = structuredClone(await storageGet("papers"));
+            delete local.__syncId; // (a first sync's Memory has none)
+            local[J].provenance = prov("local-agent");
+            local[R].provenance = prov("only-local");
+            const remote = structuredClone(local);
+            delete remote[J].provenance; // a user record in the gist
+            delete remote[R];
+            remote[A].provenance = prov("gist-agent"); // the gist's record of a user paper
+            remote[G] = {
+                ...structuredClone(local[A]),
+                id: G,
+                provenance: prov("only-gist"),
+            };
+            await storageSet({ papers: local, syncPAT: "ghp_test" });
+            const stub = await page.evaluateOnNewDocument((remote) => {
+                const gist = {
+                    id: "gist-test",
+                    description:
+                        "Automated PaperMemory sync Gist. Do not edit manually.",
+                    files: {
+                        "DO_NO_EDIT__PaperMemorySyncV2.json": {
+                            filename: "DO_NO_EDIT__PaperMemorySyncV2.json",
+                            raw_url: "https://example.invalid/x",
+                        },
+                    },
+                };
+                const json = (body) =>
+                    Promise.resolve(
+                        new Response(JSON.stringify(body), {
+                            status: 200,
+                            headers: { "content-type": "application/json" },
+                        }),
+                    );
+                window.fetch = (url) =>
+                    String(url) === "https://example.invalid/x"
+                        ? json(remote)
+                        : json(String(url).includes("/gists/") ? gist : [gist]);
+                HTMLAnchorElement.prototype.click = () => {};
+                const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+                chrome.runtime.sendMessage = (payload, cb) =>
+                    payload?.type === "restartGist"
+                        ? cb({ ok: true })
+                        : send(payload, cb);
+            }, remote);
+            try {
+                await openOptions("#sync");
+                await page.click("#start-gh-sync");
+                const choose = async (label) => {
+                    await page.waitForFunction(
+                        (l) =>
+                            [
+                                ...document.querySelectorAll("#o-dialog-foot button"),
+                            ].some((b) => b.textContent === l),
+                        { timeout: 5000 },
+                        label,
+                    );
+                    await page.evaluate((l) => {
+                        [...document.querySelectorAll("#o-dialog-foot button")]
+                            .find((b) => b.textContent === l)
+                            .click();
+                    }, label);
+                };
+                await choose("Start syncing");
+                await choose("Merge both");
+                await page.waitForFunction(
+                    () =>
+                        document.getElementById("sync-status-label").textContent !==
+                        "Syncing…",
+                    { timeout: 10000 },
+                );
+                expect(
+                    await page.$eval("#sync-status-label", (el) => el.textContent),
+                ).not.toBe("Sync failed");
+                const merged = await storageGet("papers");
+                // merged from both sides: released, without projectHash
+                for (const id of [A, J]) {
+                    expect(merged[id].provenance.releasedAt).toBeTruthy();
+                    expect(merged[id].provenance.projectHash).toBeUndefined();
+                }
+                expect(merged[J].provenance.clientName).toBe("local-agent");
+                // on one side only: untouched
+                expect(merged[R].provenance).toEqual(local[R].provenance);
+                expect(merged[G].provenance).toEqual(remote[G].provenance);
             } finally {
                 await page.removeScriptToEvaluateOnNewDocument(stub.identifier);
                 await storageSet({ syncPAT: "", syncState: false, syncTest: false });

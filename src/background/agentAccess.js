@@ -1,6 +1,6 @@
 // ES Module imports
 import { getStorage, setStorage, updateDuplicatedUrls } from "@pmu/data.js";
-import { runMemoryOp } from "@pmu/memoryQueue.js";
+import { runMemoryOp, storageGetOne } from "@pmu/memoryQueue.js";
 import {
     logError,
     cleanPapers,
@@ -578,7 +578,8 @@ const deletePaper = async (job) => {
         const invalid = validateArgs(job.op, job.args, papers);
         if (invalid) return { error: invalid };
         const paper = papers[job.args.id];
-        const clients = (await getStorage("agentClients")) ?? {};
+        // rejects on a storage error (getStorage never settles, which would stall the queue)
+        const clients = (await storageGetOne("agentClients")) ?? {};
         const wider =
             Boolean(job.projectHash) &&
             clients.hasOwnProperty(job.auth.clientId) &&

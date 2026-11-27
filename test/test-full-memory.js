@@ -1674,6 +1674,31 @@ describe("Test PaperMemory fullMemory page", function () {
         expect((await runPanel()).head[2]).toBe(false);
     });
 
+    it("should search again for a pane that joined a run's search the run's Stop ended", async function () {
+        await open(1440, withPreprints());
+        const held = [];
+        await answerServices({ "sparql.dblp.org": (r) => held.push(r) });
+        await page.click("#m-unpublished");
+        await page.click("#m-pubrun-start");
+        for (let i = 0; i < 50 && held.length < 1; i++) await sleep(100);
+        expect(held).toHaveLength(1);
+        // the pane asks about the run's current paper: it joins the run's search
+        await page.click(`${row(ATTENTION)} .m-t`);
+        await page.click('#m-detail [data-act="find"]');
+        await page.click("#m-pubrun-stop");
+        answered(held[0], NO_MATCH["sparql.dblp.org"]);
+        await runOver();
+        // the pane's own search starts: held again, then answered
+        for (let i = 0; i < 50 && held.length < 2; i++) await sleep(100);
+        expect(held).toHaveLength(2);
+        answered(held[1], NO_MATCH["sparql.dblp.org"]);
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#m-detail .m-pub")?.textContent.trim() ===
+                "No published version found",
+        );
+    });
+
     it("should stop by itself when every service fails for 3 papers in a row", async function () {
         const data = structuredClone(testData);
         for (const id of [CG, JMLR, RSC]) data[id].venue = "";

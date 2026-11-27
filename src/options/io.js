@@ -66,6 +66,9 @@ export const downloadMemory = async () => {
 const countPapers = (papers) =>
     Object.keys(papers).filter((k) => !k.startsWith("__")).length;
 
+const isMemory = (papers) =>
+    papers !== null && typeof papers === "object" && !Array.isArray(papers);
+
 /** "2026-11-20" in local time, for file names */
 const isoDay = (date) =>
     [date.getFullYear(), date.getMonth() + 1, date.getDate()]
@@ -74,29 +77,36 @@ const isoDay = (date) =>
 
 /**
  * The automatic backups: weekly (newest first) then before an update (newest format first)
- * @returns {Promise<{kind: "weekly" | "update", label: string, name: string, papers: object}[]>}
+ * An entry that is not an object (damaged data) is left out. A backup is read again from
+ * storage when downloaded: `store` and `key` say where.
+ * @returns {Promise<{kind: string, when: string, name: string, count: number, store: string, key: string}[]>}
  */
 const listBackups = async () => {
     const weekly = (await getStorage("weeklyBackups")) ?? {};
     const update = (await getStorage("papersBackup")) ?? {};
     return [
         ...Object.keys(weekly)
-            .map((k) => ({ date: new Date(k), papers: weekly[k] }))
-            .filter(({ date }) => !isNaN(date))
+            .map((key) => ({ key, date: new Date(key) }))
+            .filter(({ key, date }) => !isNaN(date) && isMemory(weekly[key]))
             .sort((a, b) => b.date - a.date)
-            .map(({ date, papers }) => ({
+            .map(({ key, date }) => ({
                 kind: "Weekly",
                 when: date.toLocaleDateString(),
                 name: `PaperMemory-weekly-backup-${isoDay(date)}.json`,
-                papers,
+                count: countPapers(weekly[key]),
+                store: "weeklyBackups",
+                key,
             })),
         ...Object.keys(update)
+            .filter((version) => isMemory(update[version]))
             .sort((a, b) => b - a)
             .map((version) => ({
                 kind: "Before update",
                 when: `format ${version}`,
                 name: `PaperMemory-before-update-backup-format-${version}.json`,
-                papers: update[version],
+                count: countPapers(update[version]),
+                store: "papersBackup",
+                key: version,
             })),
     ];
 };
@@ -106,12 +116,12 @@ const showBackups = async () => {
     const backups = await listBackups();
     const list = $("backups-list");
     list.textContent = "";
-    for (const { kind, when, name, papers } of backups) {
+    for (const { kind, when, name, count, store, key } of backups) {
         const li = document.createElement("li");
         for (const [cls, text] of [
             ["o-backup-kind", kind],
             ["o-backup-when", when],
-            ["o-backup-count", plural(countPapers(papers), "paper")],
+            ["o-backup-count", plural(count, "paper")],
         ]) {
             const span = document.createElement("span");
             span.className = cls;
@@ -126,9 +136,11 @@ const showBackups = async () => {
             "aria-label",
             `Download the ${kind.toLowerCase()} backup, ${when}`,
         );
-        button.addEventListener("click", () =>
-            downloadTextFile(JSON.stringify(papers), name, "text/json"),
-        );
+        button.addEventListener("click", async () => {
+            const papers = (await getStorage(store))?.[key];
+            if (isMemory(papers))
+                downloadTextFile(JSON.stringify(papers), name, "text/json");
+        });
         li.append(button);
         list.append(li);
     }

@@ -380,7 +380,7 @@ The single domain entity. It is a plain object validated (and defaulted) by
 | `favorite`, `favoriteDate`         | bool/string   | Starring                                              |
 | `count`, `addDate`, `lastOpenDate` | number/string | Visit tracking + sort keys                            |
 | `extras`                           | object        | Optional per-source overflow                          |
-| `provenance`                       | object        | Optional, Agent access: which client added the paper, why, when (hashes only, never the keys); released once the user reviews the paper (a page's `patch`, `addTags`, `removeTags`, `release` (Mark as reviewed) or a `merge` that is their edit; not a `visit`, the pipeline's `merge` and `patch` (`enrichment`), an agent's own writes or a `retag`): the client's name, reason, dates, Project label and `projectHash` (a Project addition) stay, with `releasedAt`, and the client id and session hash go (two stored records merged into one lose `projectHash` too). A page operation never writes it |
+| `provenance`                       | object        | Optional, Agent access: which client added the paper, why, when (hashes only, never the keys); released once the user reviews the paper (a page's `patch`, `addTags`, `removeTags`, `release` (Mark as reviewed) or a `merge` that is their edit; not a `visit`, the pipeline's `merge` and `patch` (`enrichment`), an agent's own writes or a `retag`): the client's name, reason, dates, Project label and `projectHash` (a Project addition) stay, with `releasedAt`, and the client id and session hash go (two stored records merged into one lose `projectHash` too). A page operation never writes it (a whole-Memory `replace` keeps the one in the data it brings) |
 | `projectHashes`                    | string[]      | Optional, Agent access: hashes of the Projects the paper belongs to |
 
 ### Storage layout (`chrome.storage.local`)
@@ -612,8 +612,9 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
   paper merged into one (`reconcileRecords`) are released, without `projectHash`: one may be
   the user's. `release`
   answers `changed: false`, and writes nothing, when there is nothing to release.
-  The queue ignores `provenance` in a page's fields and papers, so no page sets or
-  un-releases one.
+  The queue ignores `provenance` in a page's fields and papers, so no page operation sets or
+  un-releases one (a whole-Memory `replace`, a restore from a backup file or a Gist pull or
+  first sync, keeps the Provenance in the data it brings, which the user chose to load).
 - **Pattern mutual exclusion** across sources is a hard invariant (test-enforced).
 - **No top-level use of `functions.js` exports inside source modules** (TDZ — see
   the `base.js` constraint above).

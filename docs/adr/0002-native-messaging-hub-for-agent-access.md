@@ -232,7 +232,8 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   (see *Project additions* below). A paper the user has reviewed is no
   longer an Own addition: its client can only flag it. No page operation can write a
   Provenance or undo a release: the Memory queue ignores `provenance` in a page's fields and
-  papers. The reason is also visible: an add that stores a new paper appends
+  papers (the exception: a whole-Memory `replace`, a restore from a backup file or a Gist
+  pull or first sync, keeps the Provenance in the data it brings, which the user chose to load). The reason is also visible: an add that stores a new paper appends
   `Added by <client>: <reason>` to its note, unless the note would exceed 20,000 characters.
   With a **Project**, an **Own
   addition** is a paper this **Paired client** added in the same Project, in any session; the
@@ -248,7 +249,7 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   after a revoke (a new client). On, that client may also delete, in the Project it works
   in, any **Project addition**: a paper any agent added in that Project, reviewed or not.
   A release keeps the Project key's hash (`projectHash`) in the Provenance for this: only
-  an agent's add writes it, and no page operation can set it. The Project memberships
+  an agent's add writes it, and no page operation can set it (a whole-Memory `replace` keeps the one in the data it brings, which the user chose to load). The Project memberships
   (`projectHashes`) cannot serve: an attach adds to them, and an agent can attach any paper
   of the Memory, so letting it delete "any paper of its Project" would let it attach, then
   delete, the whole Memory; rejected. Two stored records merged into one lose the hash (one
