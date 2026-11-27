@@ -501,6 +501,9 @@ export const addOrUpdatePaper = async ({
         };
         // a paper found stored (a fuzzy match), deleted meanwhile: not re-created
         if (!isNew && saveOp.op === "merge") saveOp.ifMissing = "skip";
+        // the pipeline's merge or promotion, not the user's edit: an agent's paper keeps
+        // its Provenance (memoryQueue.js)
+        if (saveOp.op === "merge") saveOp.enrichment = true;
     }
 
     // Map the visited url to the paper if it does not resolve to it yet (e.g. its

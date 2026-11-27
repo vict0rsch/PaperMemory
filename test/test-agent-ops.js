@@ -17,6 +17,7 @@ import {
     makeProvenance,
     isOwnAddition,
     checkRate,
+    cleanAgentText,
     cleanClientName,
     cleanFolderName,
 } from "@pmu/agentOps.js";
@@ -552,6 +553,15 @@ describe("agentOps.js", () => {
             ]) {
                 expect(agentCleanClientName(name)).toBe(cleanClientName(name));
             }
+        });
+    });
+
+    describe("#cleanAgentText", () => {
+        it("cleans an agent's text like a client's name, without cutting it", () => {
+            const reason = `‮Baseline​ for the\nablation‬ ${"x".repeat(100)}`;
+            expect(cleanAgentText(reason)).toBe(
+                `Baseline for the ablation ${"x".repeat(100)}`,
+            );
         });
     });
 

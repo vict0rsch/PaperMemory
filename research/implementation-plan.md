@@ -219,10 +219,11 @@ identical to the options page's tag export; a paper without `bibtex`, or whose
 **Provenance and ownership.** `provenance = {clientId, clientName, sessionHash, projectHash?,
 projectLabel?, addedAt (ISO), reason}`, `sessionHash = SHA-256(sessionId)`; written only by
 Step 9's hook when the pipeline reports `isNew === true` and no Provenance exists; never
-overwritten. The user's visit or edit releases it: `{clientName, addedAt, reason,
-projectLabel?, releasedAt}`, without `clientId` and the hashes; a page operation never writes
-`provenance`. **Own addition** ⇔ `provenance` is not released, `provenance.clientId ===
-auth.clientId` and either
+overwritten. The user's edit or Mark as reviewed (the Memory queue's `release`, from a
+page) releases it, never a visit or the pipeline's `enrichment` writes: `{clientName,
+addedAt, reason, projectLabel?, releasedAt}`, without `clientId` and the hashes; a page
+operation never writes `provenance`. **Own addition** ⇔ `provenance` is not released,
+`provenance.clientId === auth.clientId` and either
 (`provenance.projectHash` is set and equals SHA-256(`auth.projectKey`)) or (`projectHash` is
 unset and `sessionHash` equals SHA-256(`auth.sessionId`)). `sessionId` = 32 random bytes hex per
 MCP server process, never returned to the model.

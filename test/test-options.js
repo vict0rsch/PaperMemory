@@ -651,16 +651,25 @@ describe("Options page", function () {
         };
         const ATTENTION = "Arxiv-1706.03762";
         const BIORXIV = "BioRxiv-460147";
+        // an agent added ATTENTION (agentOps.js makeProvenance), the user has not reviewed it
+        const provenance = {
+            clientId: "client-1",
+            clientName: "Claude Code",
+            sessionHash: "s".repeat(64),
+            projectHash: "h".repeat(64),
+            projectLabel: "Survey",
+            addedAt: "2026-11-20T12:00:00.000Z",
+            reason: "The Transformer baseline",
+        };
 
         beforeEach(async function () {
             await storageSet({
                 papers: {
                     ...papers,
-                    [ATTENTION]: preprintOf(
-                        ATTENTION,
-                        "Attention Is All You Need",
-                        "2017",
-                    ),
+                    [ATTENTION]: {
+                        ...preprintOf(ATTENTION, "Attention Is All You Need", "2017"),
+                        provenance,
+                    },
                     [BIORXIV]: preprintOf(
                         BIORXIV,
                         "Comprehensive integration of single cell data",
@@ -754,6 +763,8 @@ describe("Options page", function () {
             );
             expect(stored[ATTENTION].bibtex).toMatch(/booktitle\s*=\s*\{NeurIPS\}/);
             expect(stored[ATTENTION].bibtex).not.toMatch(/arXiv preprint/);
+            // publication fields are no review: the agent's paper is still not reviewed
+            expect(stored[ATTENTION].provenance).toEqual(provenance);
             expect(stored[BIORXIV].venue).toBe(""); // skipped
             expect(await page.$$("#updates-to-confirm .o-update")).toHaveLength(0);
             await page.waitForFunction(

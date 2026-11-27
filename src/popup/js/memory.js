@@ -14,6 +14,7 @@ import { isPaper, addOrUpdatePaper } from "@pmu/paper.js";
 import { sortMemory } from "@pmu/state.js";
 import { onPapersChange } from "@pmu/data.js";
 import { memoryOp } from "@pmu/memoryQueue.js";
+import { isUnpublished } from "@pmu/preprintMatching.js";
 import {
     findEl,
     setHTML,
@@ -454,6 +455,7 @@ const filterTest = (filter) => {
     if (filter.type === "code") return codeTest(filter.value);
     if (filter.type === "year") return yearTest(parseYears(filter.value));
     if (filter.type === "fav") return (paper) => !!paper.favorite;
+    if (filter.type === "unpublished") return isUnpublished;
     if (filter.type === "agent")
         return (paper) =>
             !!paper.provenance &&
@@ -568,14 +570,16 @@ export const setMemorySort = (key, reversed = false) => {
 
 const FILTER_NAMES = { tag: "tag", code: "code", year: "year" };
 // papers an agent added (fullMemory's sidebar): "" all of them, "unreviewed" those the user
-// has not opened or edited since (their Provenance is not released)
+// has not edited or marked reviewed since (their Provenance is not released)
 const AGENT_FILTERS = { "": "Added by an agent", unreviewed: "Not reviewed yet" };
 const filterText = (f) =>
     f.type === "fav"
         ? "favourites"
-        : f.type === "agent"
-          ? AGENT_FILTERS[f.value].toLowerCase()
-          : `${FILTER_NAMES[f.type]} ${f.value}`;
+        : f.type === "unpublished"
+          ? "unpublished"
+          : f.type === "agent"
+            ? AGENT_FILTERS[f.value].toLowerCase()
+            : `${FILTER_NAMES[f.type]} ${f.value}`;
 
 /** Filter pills under the field, the "N filters" chip and the favourites star */
 export const renderFilters = () => {
@@ -587,14 +591,17 @@ export const renderFilters = () => {
             const chip = document.createElement("span");
             chip.className = "pm-chip pm-chip-filter";
             const agent = filter.type === "agent";
+            const unpublished = filter.type === "unpublished";
             chip.title =
                 filter.type === "fav"
                     ? "Favourites only"
-                    : agent
-                      ? `Added by an agent${filter.value ? ", not opened or edited since" : ""}`
-                      : `${filter.type}: ${filter.value}`;
+                    : unpublished
+                      ? "No publication venue yet"
+                      : agent
+                        ? `Added by an agent${filter.value ? ", not reviewed yet" : ""}`
+                        : `${filter.type}: ${filter.value}`;
             if (agent) chip.innerHTML = icon("bot");
-            else if (filter.type !== "fav") {
+            else if (filter.type !== "fav" && !unpublished) {
                 const b = document.createElement("b");
                 b.textContent = FILTER_NAMES[filter.type];
                 chip.append(b);
@@ -603,9 +610,11 @@ export const renderFilters = () => {
             text.textContent =
                 filter.type === "fav"
                     ? "★ Favourites"
-                    : agent
-                      ? AGENT_FILTERS[filter.value]
-                      : filter.value;
+                    : unpublished
+                      ? "Unpublished"
+                      : agent
+                        ? AGENT_FILTERS[filter.value]
+                        : filter.value;
             const x = document.createElement("button");
             x.type = "button";
             x.className = "pm-chip-x";
@@ -680,6 +689,12 @@ export const toggleFavouritesFilter = () => {
     const i = state.memoryFilters.findIndex((f) => f.type === "fav");
     i >= 0 ? removeFilter(i) : addFilter({ type: "fav", value: "" });
     renderSortMenu();
+};
+
+/** Papers with no publication venue yet (fullMemory's sidebar), on or off */
+export const toggleUnpublishedFilter = () => {
+    const i = state.memoryFilters.findIndex((f) => f.type === "unpublished");
+    i >= 0 ? removeFilter(i) : addFilter({ type: "unpublished", value: "" });
 };
 
 /**

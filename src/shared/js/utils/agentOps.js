@@ -53,6 +53,15 @@ const isHttpUrl = (url) => {
  */
 export const removeControlChars = (str) => str.replace(/\p{Cc}/gu, "");
 
+// cleanClientName's text, before it is cut
+const cleanText = (text) =>
+    text
+        .replace(/[\u115f\u1160\u2800\u3164\uffa0\u{1d159}]/gu, " ")
+        .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "")
+        .replace(/\s+/gu, " ")
+        .trim()
+        .normalize("NFC");
+
 /**
  * A client's name as PaperMemory compares, keeps and shows it, so that names that differ
  * only by invisible characters, spacing or composition are the same: without control,
@@ -63,17 +72,16 @@ export const removeControlChars = (str) => str.replace(/\p{Cc}/gu, "");
  * @param {string} name The name the client gave itself
  * @returns {string} The cleaned name, maybe empty or only marks (validateArgs refuses it)
  */
-export const cleanClientName = (name) =>
-    [
-        ...name
-            .replace(/[\u115f\u1160\u2800\u3164\uffa0\u{1d159}]/gu, " ")
-            .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "")
-            .replace(/\s+/gu, " ")
-            .trim()
-            .normalize("NFC"),
-    ]
-        .slice(0, 64)
-        .join("");
+export const cleanClientName = (name) => [...cleanText(name)].slice(0, 64).join("");
+
+/**
+ * An agent's text as PaperMemory shows it on one line (e.g. its reason for adding a
+ * paper): cleaned like a client's name (cleanClientName), its line breaks and tabs as
+ * spaces, never cut
+ * @param {string} text
+ * @returns {string} The cleaned text, maybe empty
+ */
+export const cleanAgentText = (text) => cleanText(text.replace(/\s/gu, " "));
 
 /**
  * A session's folder name as its pairing request shows it (its MCP server names it, so
@@ -479,8 +487,8 @@ export const makeProvenance = async (auth, { clientName, projectLabel, reason })
 /**
  * Is a paper an Own addition of the requesting Paired client: added by that client
  * in the same Project (in any Agent session) or, when added without a Project, in
- * the same Agent session, and not opened or edited by the user since (its Provenance
- * is then released)?
+ * the same Agent session, and not edited or marked reviewed by the user since (its
+ * Provenance is then released)?
  * @param {object} paper The paper
  * @param {object} auth The request's auth ({clientId, sessionId, projectKey?})
  * @returns {Promise<boolean>} Whether the paper is an Own addition

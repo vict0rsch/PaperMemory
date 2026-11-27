@@ -956,4 +956,443 @@ describe("Test PaperMemory fullMemory page", function () {
         expect(papers[CG].tags).toEqual(["vision"]);
         expect(await rowIds()).toEqual([RSC, CG]);
     });
+
+    /** The pane's section titles, and the Agent section: its button and rows (dt: dd) */
+    const paneAgent = () =>
+        page.evaluate(() => {
+            const heads = [...document.querySelectorAll("#m-detail .m-d-h")];
+            const head = heads.find(
+                (h) => h.querySelector("h3").textContent === "Agent",
+            );
+            const info = document.querySelector("#m-detail dl.m-info");
+            return {
+                titles: heads.map((h) => h.querySelector("h3").textContent),
+                info: [...info.querySelectorAll("dt")].map((dt) => dt.textContent),
+                button: head?.querySelector("button")?.textContent.trim() ?? null,
+                rows: head
+                    ? Object.fromEntries(
+                          [...head.nextElementSibling.querySelectorAll("dt")].map(
+                              (dt) => [
+                                  dt.textContent,
+                                  dt.nextElementSibling.textContent,
+                              ],
+                          ),
+                      )
+                    : null,
+            };
+        });
+    const today = () =>
+        page.evaluate(() =>
+            new Date().toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+            }),
+        );
+
+    it("should show who added a paper, why and whether it is reviewed in the pane's Agent section, and mark it reviewed", async function () {
+        await open(1440, withAgents());
+        await page.click(`${row(RSC)} .m-t`);
+        // no agent: no Agent section
+        expect((await paneAgent()).titles).toEqual(["Your notes", "Info"]);
+        await page.click(`${row(JMLR)} .m-t`);
+        expect(await paneAgent()).toEqual({
+            titles: ["Your notes", "Info", "Agent"],
+            info: expect.not.arrayContaining(["Added by"]),
+            button: null,
+            rows: {
+                "Added by": "Codex",
+                Why: "“A random search baseline”",
+                Status: "Reviewed 13 Nov 2026",
+            },
+        });
+        await page.click(`${row(CG)} .m-t`);
+        const before = await stored();
+        const agent = await paneAgent();
+        expect(agent).toEqual({
+            titles: ["Your notes", "Info", "Agent"],
+            info: expect.arrayContaining(["Added", "Last opened"]),
+            button: "Mark as reviewed",
+            rows: {
+                "Added by": "Claude Code",
+                Project: "GAN survey",
+                Why: "“The CycleGAN baseline”",
+                Status: "Not reviewed · the agent can still delete it",
+            },
+        });
+        expect(agent.info).not.toContain("Added by");
+        // shown and selected: nothing written
+        expect((await stored()).papersRevision).toBe(before.papersRevision);
+        expect(await page.$eval("#m-unreviewed-count", (el) => el.textContent)).toBe(
+            "1",
+        );
+        await recordOps();
+        await page.click('#m-detail [data-act="review"]');
+        await page.waitForFunction(
+            () => !document.querySelector('#m-detail [data-act="review"]'),
+        );
+        const { papers, papersRevision } = await stored();
+        expect(papers[CG].provenance).toEqual({
+            clientName: AGENT.clientName,
+            projectLabel: AGENT.projectLabel,
+            addedAt: AGENT.addedAt,
+            reason: AGENT.reason,
+            releasedAt: expect.any(String),
+        });
+        expect(papers[CG].tags).toEqual(testData[CG].tags);
+        expect(papersRevision).toBe(before.papersRevision + 1);
+        expect(
+            await page.evaluate(() => window.__ops.map((o) => [o.op, o.id])),
+        ).toEqual([["release", CG]]);
+        expect((await paneAgent()).rows.Status).toBe(`Reviewed ${await today()}`);
+        // the badge fades and Not reviewed yet counts it out, through the storage change
+        expect(await badge(`${row(CG)} .pm-agent`)).toMatchObject({ released: true });
+        expect(await page.$eval("#m-unreviewed-count", (el) => el.textContent)).toBe(
+            "0",
+        );
+        // the drawer (900 to 1200px) shows it too
+        await page.setViewport({ width: 1000, height: 900 });
+        await page.waitForFunction(() => document.body.dataset.layout === "mid");
+        await page.click(`${row(JMLR)} .m-details`);
+        await page.waitForFunction(() => document.body.dataset.pane === "open");
+        expect((await paneAgent()).rows.Status).toBe("Reviewed 13 Nov 2026");
+        expect(
+            await page.$eval(
+                "#m-detail",
+                (pane) =>
+                    [...pane.querySelectorAll("h3")].find(
+                        (h) => h.textContent === "Agent",
+                    ).offsetParent !== null,
+            ),
+        ).toBe(true);
+    });
+
+    it("should show an agent's name, Project label and reason in the Agent section as text, cleaned", async function () {
+        await open(
+            1440,
+            withAgents({
+                ...AGENT,
+                clientName: 'Claude‮​ Code<img src=x onerror="window.__pwned = 1">',
+                projectLabel: "⁧GAN</span><b>survey</b>⁩",
+                reason: 'Baseline‮ <img src=x onerror="window.__pwned = 1">\nfor <b>ablations</b>',
+            }),
+        );
+        await page.click(`${row(CG)} .m-t`);
+        expect((await paneAgent()).rows).toEqual({
+            "Added by": 'Claude Code<img src=x onerror="window.__pwned = 1">',
+            Project: "GAN</span><b>survey</b>",
+            Why: '“Baseline <img src=x onerror="window.__pwned = 1"> for <b>ablations</b>”',
+            Status: "Not reviewed · the agent can still delete it",
+        });
+        expect(
+            await page.evaluate(() => [
+                document.querySelectorAll("#m-detail img, #m-detail b").length,
+                "__pwned" in window,
+            ]),
+        ).toEqual([0, false]);
+    });
+
+    it("should mark the selected papers reviewed in one queued operation, offered only while one waits for review", async function () {
+        const data = withAgents();
+        data[RSC].provenance = { ...AGENT, reason: "Microscopy data" };
+        await open(1440, data);
+        const offered = () => page.$eval("#m-bulk-review", (b) => !b.hidden);
+        // JMLR is reviewed already: not offered for it alone
+        await page.click(`${row(JMLR)} .m-select`);
+        expect(await page.$eval("#m-bulk", (el) => el.hidden)).toBe(false);
+        expect(await offered()).toBe(false);
+        await page.click(`${row(CG)} .m-select`);
+        expect(await offered()).toBe(true);
+        await page.click(`${row(RSC)} .m-select`);
+        const before = (await stored()).papersRevision;
+        await recordOps();
+        await page.click('[data-bulk="review"]');
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#popup-feedback-copied span")?.textContent ===
+                "Marked 2 papers reviewed",
+        );
+        const { papers, papersRevision } = await stored();
+        expect(papersRevision).toBe(before + 1); // one write: a single batch
+        for (const id of [CG, RSC])
+            expect(papers[id].provenance.releasedAt).toEqual(expect.any(String));
+        expect(papers[JMLR].provenance).toEqual(RELEASED);
+        // the papers waiting for review only
+        const ops = await page.evaluate(() => window.__ops);
+        expect(ops).toHaveLength(1);
+        expect(ops[0].op).toBe("batch");
+        expect(ops[0].ops.map((o) => [o.op, o.id]).sort()).toEqual(
+            [
+                ["release", CG],
+                ["release", RSC],
+            ].sort(),
+        );
+        // still selected, none waits any more
+        await page.waitForFunction(
+            () => document.getElementById("m-bulk-review").hidden,
+        );
+        expect(await page.$$eval("#m-tbody tr.is-selected", (trs) => trs.length)).toBe(
+            3,
+        );
+        expect(await page.$eval("#m-unreviewed-count", (el) => el.textContent)).toBe(
+            "0",
+        );
+    });
+
+    it("should report a paper reviewed elsewhere meanwhile as not waiting any more", async function () {
+        await open(1440, withAgents());
+        await page.click(`${row(CG)} .m-select`);
+        // CG reviewed in another context right before the batch leaves this page
+        await page.evaluate((id) => {
+            const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+            chrome.runtime.sendMessage = (msg, cb) => {
+                if (msg?.type !== "memory" || msg.op?.op !== "batch")
+                    return send(msg, cb);
+                send({ type: "memory", op: { op: "release", id } }, () =>
+                    send(msg, cb),
+                );
+            };
+        }, CG);
+        await page.click('[data-bulk="review"]');
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#popup-feedback-copied span")?.textContent ===
+                "No selected paper was waiting for review",
+        );
+    });
+
+    // Find published version: the matching services, answered here (never the real ones)
+    const NO_MATCH = {
+        "sparql.dblp.org": { status: 200, body: { results: { bindings: [] } } },
+        "api.crossref.org": {
+            status: 200,
+            body: { status: "ok", message: { items: [] } },
+        },
+        "api.semanticscholar.org": { status: 200, body: { data: [] } },
+        "api.openalex.org": { status: 200, body: { results: [] } },
+    };
+    // DBLP's record of CG's published version
+    const DBLP_ICCV = {
+        status: 200,
+        body: {
+            results: {
+                bindings: [
+                    {
+                        p: { value: "https://dblp.org/rec/conf/iccv/ZhuPIE17" },
+                        title: {
+                            value: "Unpaired Image-to-Image Translation Using Cycle-Consistent Adversarial Networks.",
+                        },
+                        venue: { value: "ICCV" },
+                        year: { value: "2017" },
+                        type: { value: "https://dblp.org/rdf/schema#Inproceedings" },
+                    },
+                ],
+            },
+        },
+    };
+    /**
+     * Every http(s) request of the page is answered here: by host, `answers` (an answer, or
+     * a function that gets the request), else no match
+     * @returns {Promise<string[]>} The hosts asked, in order
+     */
+    const answerServices = async (answers) => {
+        const asked = [];
+        await page.setRequestInterception(true);
+        page.on("request", (r) => {
+            if (!/^https?:/.test(r.url())) return r.continue();
+            const host = new URL(r.url()).host;
+            asked.push(host);
+            const answer = answers[host] ?? NO_MATCH[host] ?? { status: 404, body: "" };
+            if (typeof answer === "function") return answer(r);
+            r.respond({
+                status: answer.status,
+                contentType: "application/json",
+                body:
+                    typeof answer.body === "string"
+                        ? answer.body
+                        : JSON.stringify(answer.body),
+            });
+        });
+        return asked;
+    };
+    /** The test Memory with CG a preprint (no venue, no note) an agent added */
+    const withPreprint = () => {
+        const data = withAgents();
+        Object.assign(data[CG], { venue: "", note: "" });
+        return data;
+    };
+    const pubStatus = () =>
+        page.evaluate(
+            () =>
+                document.querySelector("#m-detail .m-pub")?.textContent.trim() ?? null,
+        );
+
+    it("should find a paper's published version from its pane, the views following meanwhile, and apply it without reviewing an agent's paper", async function () {
+        await open(1440, withPreprint());
+        const held = [];
+        const asked = await answerServices({ "sparql.dblp.org": (r) => held.push(r) });
+        // a paper with a venue: no button
+        await page.click(`${row(RSC)} .m-t`);
+        expect(await page.$('#m-detail [data-act="find"]')).toBeNull();
+        await page.click(`${row(CG)} .m-t`);
+        await page.click('#m-detail [data-act="find"]');
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#m-detail .m-pub")?.textContent ===
+                "Checking dblp.org…",
+        );
+        expect(
+            await page.$eval('#m-detail [data-act="find"]', (b) =>
+                b.getAttribute("aria-disabled"),
+            ),
+        ).toBe("true");
+        // a second click while it looks is ignored
+        await page.click('#m-detail [data-act="find"]');
+        // the views follow the Memory meanwhile; the status stays
+        await writeElsewhere(JMLR, { tags: ["meanwhile"] });
+        await page.waitForFunction(
+            (id) =>
+                document
+                    .querySelector(`tr[data-id="${id}"] .m-tags`)
+                    .textContent.includes("meanwhile"),
+            {},
+            JMLR,
+        );
+        expect(await pubStatus()).toBe("Checking dblp.org…");
+        expect(held).toHaveLength(1);
+        held[0].respond({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify(DBLP_ICCV.body),
+        });
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#m-detail .m-pub span")?.textContent ===
+                "ICCV 2017 · via dblp.org",
+        );
+        // the first service that finds it wins
+        expect(asked).toEqual(["sparql.dblp.org"]);
+        // kept for its paper while another is shown
+        await page.click(`${row(RSC)} .m-t`);
+        expect(await pubStatus()).toBe(null);
+        await page.click(`${row(CG)} .m-t`);
+        expect(await page.$eval("#m-detail .m-pub span", (el) => el.textContent)).toBe(
+            "ICCV 2017 · via dblp.org",
+        );
+        const unpublished = () =>
+            page.$eval("#m-unpublished-count", (el) => el.textContent);
+        expect(await unpublished()).toBe("1");
+        await recordOps();
+        await page.click('#m-detail [data-act="apply"]');
+        await page.waitForFunction(
+            () => !document.querySelector('#m-detail [data-act="find"]'),
+        );
+        const paper = (await stored()).papers[CG];
+        expect(paper.venue).toBe("ICCV");
+        expect(paper.note).toBe("Accepted @ ICCV 2017 -- [dblp.org]");
+        expect(paper.bibtex).toMatch(/booktitle\s*=\s*\{ICCV\}/);
+        expect(paper.year).toBe("2017");
+        // publication fields are no review: still the agent's, not reviewed
+        expect(paper.provenance).toEqual(AGENT);
+        const ops = await page.evaluate(() => window.__ops);
+        expect(ops).toHaveLength(1);
+        expect(ops[0]).toMatchObject({
+            op: "patch",
+            id: CG,
+            ifEmpty: ["note", "doi"],
+            enrichment: true,
+        });
+        expect(Object.keys(ops[0].fields).sort()).toEqual(["bibtex", "note", "venue"]);
+        expect(await pubStatus()).toBe(null);
+        expect(await page.$eval("#m-detail .m-d-venue", (el) => el.textContent)).toBe(
+            "ICCV 2017",
+        );
+        expect(await unpublished()).toBe("0");
+    });
+
+    it("should say when no published version is found or a service could not be reached, and drop a result once the paper has a venue", async function () {
+        this.timeout(90000);
+        await open(1440, withPreprint());
+        const answers = { "sparql.dblp.org": DBLP_ICCV };
+        await answerServices(answers);
+        const find = async (status) => {
+            await page.click('#m-detail [data-act="find"]');
+            await page.waitForFunction(
+                (status) =>
+                    document.querySelector("#m-detail .m-pub")?.textContent.trim() ===
+                    status,
+                { timeout: 20000 },
+                status,
+            );
+        };
+        await page.click(`${row(CG)} .m-t`);
+        await page.click('#m-detail [data-act="find"]');
+        await page.waitForSelector('#m-detail [data-act="dismiss"]');
+        // Dismiss: nothing written, the button is back
+        const before = (await stored()).papersRevision;
+        await page.click('#m-detail [data-act="dismiss"]');
+        expect(await pubStatus()).toBe(null);
+        expect(
+            await page.$eval('#m-detail [data-act="find"]', (b) =>
+                b.hasAttribute("aria-disabled"),
+            ),
+        ).toBe(false);
+        expect((await stored()).papersRevision).toBe(before);
+        // DBLP limits PaperMemory (429, asked again, then given up), the others find nothing
+        answers["sparql.dblp.org"] = { status: 429, body: "" };
+        await find("Couldn’t reach dblp.org — try again later");
+        // every service answers, none finds it
+        delete answers["sparql.dblp.org"];
+        await find("No published version found");
+        // a result for a paper given a venue meanwhile (elsewhere) is dropped
+        answers["sparql.dblp.org"] = DBLP_ICCV;
+        await page.click('#m-detail [data-act="find"]');
+        await page.waitForSelector('#m-detail [data-act="apply"]');
+        await writeElsewhere(CG, { venue: "ICCV" });
+        await page.waitForFunction(
+            () => !document.querySelector('#m-detail [data-act="find"]'),
+        );
+        expect(await pubStatus()).toBe(null);
+        expect((await stored()).papers[CG].provenance).toEqual(AGENT);
+    });
+
+    it("should filter the unpublished papers (no venue, websites aside), with the tag filters and the search", async function () {
+        const data = structuredClone(testData);
+        data[CG].venue = "";
+        data[RSC].venue = "";
+        Object.assign(data[JMLR], { venue: "", source: "website" });
+        await open(1440, data);
+        const filters = () => page.evaluate(() => PMDebug.config.state.memoryFilters);
+        const sidebar = () =>
+            page.evaluate(() =>
+                ["m-all", "m-unpublished"].map(
+                    (id) =>
+                        `${document.getElementById(id).getAttribute("aria-current")} ${document.getElementById(id).textContent}`,
+                ),
+            );
+        expect(await sidebar()).toEqual(["true All papers3", "false Unpublished2"]);
+        await page.click("#m-unpublished");
+        expect(await rowIds()).toEqual([RSC, CG]);
+        expect(await filters()).toEqual([{ type: "unpublished", value: "" }]);
+        expect(
+            await page.$$eval("#memory-pills .pm-chip", (chips) =>
+                chips.map((c) => c.textContent),
+            ),
+        ).toEqual(["Unpublished"]);
+        expect(await sidebar()).toEqual(["false All papers3", "true Unpublished2"]);
+        // with a tag filter
+        await page.click('#m-taglist .m-tag[data-tag="gan"]');
+        expect(await rowIds()).toEqual([CG]);
+        await page.click('#m-taglist .m-tag[data-tag="gan"]');
+        // with the search text
+        await page.type("#memory-search", "nanowire");
+        await page.waitForFunction(
+            () => document.querySelectorAll("#m-tbody tr").length === 1,
+        );
+        expect(await rowIds()).toEqual([RSC]);
+        // clicked again: off
+        await page.click("#m-unpublished");
+        expect(await filters()).toEqual([]);
+        expect(await sidebar()).toEqual(["true All papers3", "false Unpublished2"]);
+    });
 });

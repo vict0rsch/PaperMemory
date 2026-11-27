@@ -78,7 +78,7 @@ You do this once per Mac, in the Terminal. On this page, `~` means your home fol
 3. Read what it prints. A typical run, with Codex unticked, looks like this:
 
     ```text
-    ┌  papermemory-mcp 0.1.2
+    ┌  papermemory-mcp 0.1.3
     │
     ◇  Register PaperMemory with which agents? (Space toggles, Enter confirms)
     │  Claude Code, Cursor
@@ -224,7 +224,7 @@ It now prints one entry, like this one:
     "browser": "Chrome",
     "protocolMin": 1,
     "protocolMax": 1,
-    "recommendedToolsVersion": "0.1.2"
+    "recommendedToolsVersion": "0.1.3"
   }
 ]
 ```
@@ -328,9 +328,13 @@ PaperMemory's tools ask agents to search your Memory first, so that they do not 
 - `proj-protein-lm-survey`, the project's tag;
 - the tags the agent chose, if any.
 
-Its note ends with a line that says which agent added it, and why: `Added by Claude Code: it is the Transformer paper we compare against.` A small robot icon marks it in your Memory and in the popup's paper view: point at it to see which agent added it, for which project and when, for example "Added by Claude Code for project Protein LM survey on 26 Nov 2026". The icon fades once you open or edit the paper.
+Its note ends with a line that says which agent added it, and why: `Added by Claude Code: it is the Transformer paper we compare against.` A small robot icon marks it in your Memory and in the popup's paper view: point at it to see which agent added it, for which project and when, for example "Added by Claude Code for project Protein LM survey on 26 Nov 2026". The icon fades once you have reviewed the paper (see below).
 
-To list the papers agents added, open the full-page Memory (in a window at least 900 px wide: the side bar with the filters is hidden below that) and click **Added by an agent** in its side bar, or **Not reviewed yet** under it for those you have not opened or edited since. Both combine with the tag list and the search. In the popup, type `t:review` in the Memory's search field and press ++tab++. Remove the `review` tag when you have looked at a paper. To do it for several papers at once, select them in the full-page Memory (their checkbox, or ++space++), click **Remove tags…**, check `review` and click **Remove 1 tag**. Removing a tag is an edit: these papers become yours (see [Deleting papers](#deleting-papers)) and leave **Not reviewed yet**.
+To list the papers agents added, open the full-page Memory (in a window at least 900 px wide: the side bar with the filters is hidden below that) and click **Added by an agent** in its side bar, or **Not reviewed yet** under it for those you have not reviewed yet. Both combine with the tag list and the search. In the popup, type `t:review` in the Memory's search field and press ++tab++.
+
+Click a paper in the full-page Memory: under Info, its **Agent** section shows the agent's name, the project, the agent's reason and whether you reviewed the paper: "Not reviewed · the agent can still delete it", or "Reviewed" and the day. You review a paper when you edit it (its note, tags, favourite or details) or click **Mark as reviewed** in that section. To review several papers at once, select them (their checkbox, or ++space++) and click **Mark reviewed** in the bar under the table; it shows when one of the selected papers waits for review. Opening a paper does not review it. A reviewed paper is yours (see [Deleting papers](#deleting-papers)) and leaves **Not reviewed yet**, for good: there is no undo.
+
+The `review` tag is a tag like the others: remove it when you have looked at a paper, if you use it. To do it for several papers at once, select them in the full-page Memory, click **Remove tags…**, check `review` and click **Remove 1 tag**. Removing a tag is an edit: it reviews these papers too.
 
 If the paper was already in your Memory, PaperMemory does not make a copy. It adds the agent's tags, `review` and the project's tag to your paper, and keeps its note (without an `Added by` line) and details.
 
@@ -358,7 +362,7 @@ Agents add papers one at a time. PaperMemory reads an arXiv paper's details from
 
 !!! note "Who added a paper, and why"
 
-    When an agent adds a paper that was not in your Memory, PaperMemory appends `Added by <agent>: <reason>` to its note, unless the note has no room left for it (a note holds at most 20,000 characters). It also keeps the agent's name and reason with the paper for agents to read, also after you open or edit it.
+    When an agent adds a paper that was not in your Memory, PaperMemory appends `Added by <agent>: <reason>` to its note, unless the note has no room left for it (a note holds at most 20,000 characters). It also keeps the agent's name and reason with the paper for agents to read, also after you review it.
 
 ### What agents can change
 
@@ -371,7 +375,7 @@ Agents can:
 - append text to a note (they never replace or erase a note);
 - flag papers for deletion, and delete some papers they added (see below).
 
-Agents cannot remove tags, change a paper's details, or read your settings, your Gist token or your backups.
+Agents cannot remove tags, change a paper's details, mark a paper reviewed, or read your settings, your Gist token or your backups.
 
 ### Deleting papers
 
@@ -379,11 +383,11 @@ An agent can delete a paper only if all of these are true:
 
 - **it added the paper itself**: another agent's papers and yours are off limits;
 - **in the same project**, in any session (without a project: in the same session only);
-- **you have not opened or edited it since**: visiting its page, editing its note, tags, favourite or details, or PaperMemory replacing a preprint with its published version all make the paper yours.
+- **you have not edited it or marked it reviewed since**: editing its note, tags, favourite or details, or clicking **Mark as reviewed** (see [Find the paper in your Memory](#find-the-paper-in-your-memory)), makes the paper yours. Opening it, or PaperMemory replacing a preprint with its published version, does not.
 
 For any other paper, the agent puts a **deletion flag**: the `to-delete` tag, and its reason at the end of the note, after `[to-delete]`. You decide. To see flagged papers, type `t:to-delete` in the Memory's search field and press ++tab++.
 
-This way, an agent can clean up its own mistakes, but it cannot remove a paper you have looked at, or one another agent added.
+This way, an agent can clean up its own mistakes, but it cannot remove a paper you have reviewed, or one another agent added.
 
 ## Projects
 
@@ -651,6 +655,6 @@ Project tags travel with your Memory. Projects themselves are per computer: an a
 ??? note "What Agent access does not protect against"
 
     - A harmful program that runs under your user account can read the agents' keys and the salt in `~/.papermemory`, and PaperMemory's data in your browser's files.
-    - All supported agents can run commands on your Mac. An agent tricked by text it read could use them to get around PaperMemory's limits. In the worst case, it deletes papers that agents added. It can never delete papers you added, opened or edited: those, it can only flag.
+    - All supported agents can run commands on your Mac. An agent tricked by text it read could use them to get around PaperMemory's limits. In the worst case, it deletes papers that agents added. It can never delete papers you added, edited or marked reviewed: those, it can only flag.
 
 See also the [Privacy Policy](privacy-policy.md).
