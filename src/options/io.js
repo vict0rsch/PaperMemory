@@ -59,6 +59,83 @@ export const downloadMemory = async () => {
     return name;
 };
 
+// ---------------------------
+// -----  Automatic backups -----
+// ---------------------------
+
+const countPapers = (papers) =>
+    Object.keys(papers).filter((k) => !k.startsWith("__")).length;
+
+/** "2026-11-20" in local time, for file names */
+const isoDay = (date) =>
+    [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+        .map((n, i) => String(n).padStart(i ? 2 : 4, "0"))
+        .join("-");
+
+/**
+ * The automatic backups: weekly (newest first) then before an update (newest format first)
+ * @returns {Promise<{kind: "weekly" | "update", label: string, name: string, papers: object}[]>}
+ */
+const listBackups = async () => {
+    const weekly = (await getStorage("weeklyBackups")) ?? {};
+    const update = (await getStorage("papersBackup")) ?? {};
+    return [
+        ...Object.keys(weekly)
+            .map((k) => ({ date: new Date(k), papers: weekly[k] }))
+            .filter(({ date }) => !isNaN(date))
+            .sort((a, b) => b.date - a.date)
+            .map(({ date, papers }) => ({
+                kind: "Weekly",
+                when: date.toLocaleDateString(),
+                name: `PaperMemory-weekly-backup-${isoDay(date)}.json`,
+                papers,
+            })),
+        ...Object.keys(update)
+            .sort((a, b) => b - a)
+            .map((version) => ({
+                kind: "Before update",
+                when: `format ${version}`,
+                name: `PaperMemory-before-update-backup-format-${version}.json`,
+                papers: update[version],
+            })),
+    ];
+};
+
+/** Lists the automatic backups, each with a Download (the file a restore reads) */
+const showBackups = async () => {
+    const backups = await listBackups();
+    const list = $("backups-list");
+    list.textContent = "";
+    for (const { kind, when, name, papers } of backups) {
+        const li = document.createElement("li");
+        for (const [cls, text] of [
+            ["o-backup-kind", kind],
+            ["o-backup-when", when],
+            ["o-backup-count", plural(countPapers(papers), "paper")],
+        ]) {
+            const span = document.createElement("span");
+            span.className = cls;
+            span.textContent = text;
+            li.append(span);
+        }
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "pm-btn pm-btn-sm";
+        button.textContent = "Download";
+        button.setAttribute(
+            "aria-label",
+            `Download the ${kind.toLowerCase()} backup, ${when}`,
+        );
+        button.addEventListener("click", () =>
+            downloadTextFile(JSON.stringify(papers), name, "text/json"),
+        );
+        li.append(button);
+        list.append(li);
+    }
+    $("backups-empty").hidden = backups.length > 0;
+    $("backups-hint").hidden = backups.length === 0;
+};
+
 const downloadBibtexJson = async () => {
     // papers only: not __dataVersion, nor __syncId (any Memory that was ever synced)
     const papers = cleanPapers((await getStorage("papers")) ?? {});
@@ -568,6 +645,11 @@ export const setupIO = () => {
         const file = e.target.files?.[0];
         e.target.value = "";
         if (file) restoreFromFile(file);
+    });
+    showBackups();
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "local" && (changes.weeklyBackups || changes.papersBackup))
+            showBackups();
     });
     refreshIO();
 };

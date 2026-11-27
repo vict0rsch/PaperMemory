@@ -617,6 +617,52 @@ a.pm-btn:hover {
 .o-import-log .is-error {
     color: var(--pm-danger);
 }
+.o-backups {
+    padding: var(--pm-s-4) var(--pm-s-5) var(--pm-s-5);
+    border-top: 1px solid var(--pm-border);
+}
+.o-backups h4 {
+    color: var(--pm-text);
+    font-size: var(--pm-fs-md);
+    font-weight: var(--pm-fw-bold);
+}
+.o-backups p {
+    margin: 2px 0 var(--pm-s-3);
+    color: var(--pm-text-3);
+    font-size: var(--pm-fs-base);
+}
+.o-backups p[hidden] {
+    display: none;
+}
+.o-backup-list {
+    margin: 0 0 var(--pm-s-3);
+    padding: 0;
+    list-style: none;
+}
+.o-backup-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--pm-s-1) var(--pm-s-4);
+    padding: var(--pm-s-2) 0;
+    border-top: 1px solid var(--pm-border);
+    font-size: var(--pm-fs-base);
+}
+.o-backup-list li:first-child {
+    border-top: 0;
+}
+.o-backup-kind {
+    flex: 0 0 110px;
+    color: var(--pm-text);
+}
+.o-backup-when {
+    flex: 1 1 120px;
+    color: var(--pm-text-2);
+}
+.o-backup-count {
+    flex: 0 0 90px;
+    color: var(--pm-text-3);
+}
 .o-danger {
     display: flex;
     align-items: center;
@@ -850,6 +896,7 @@ a.pm-btn:hover {
     .o-card-head,
     .o-card-body,
     .o-io > div,
+    .o-backups,
     .o-danger {
         padding-left: var(--pm-s-4);
         padding-right: var(--pm-s-4);

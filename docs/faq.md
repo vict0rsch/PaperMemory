@@ -62,25 +62,10 @@ Yes. On the options page, under [Capture](configuration.md#capture), turn off th
 
 ### Are there data backups?
 
-PaperMemory keeps a copy of your Memory every week, in your browser, and keeps up to six. To restore one:
+PaperMemory keeps a copy of your Memory every week, in your browser, and keeps up to six. It also keeps a copy before each update that changes how papers are stored (the last five). To go back to one:
 
-1. Open the [options page](configuration.md#options-page).
-2. Open the JavaScript console (right-click the page, _Inspect_, then _Console_).
-3. List the available backups:
-
-    ```javascript
-    chrome.storage.local.get("weeklyBackups", ({ weeklyBackups }) => {
-        window.backups = weeklyBackups;
-        console.log(Object.keys(weeklyBackups)); // backup dates
-    });
-    ```
-
-4. Copy the one you want to the clipboard:
-
-    ```javascript
-    copy(JSON.stringify(backups["<a date from the list above>"]));
-    ```
-
-5. Paste it into a new `.json` file, then use _Replace your Memory from a backup_ under [Import & export](configuration.md#import-export). A copy of your current Memory is downloaded first.
+1. Open the [options page](configuration.md#options-page), under [Import & export](configuration.md#import-export).
+2. In _Automatic backups_, click _Download_ next to the copy you want.
+3. Use _Replace your Memory from a backup_ and choose the file you downloaded. A copy of your current Memory is downloaded first.
 
 If you uninstall PaperMemory, your Memory is deleted with it. Export it first from the options page.
