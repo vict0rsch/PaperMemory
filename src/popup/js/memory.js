@@ -33,6 +33,7 @@ import {
     closeMenu,
     fitTextarea,
     popupMain,
+    refreshPaperViewBadge,
     refreshPaperViewFields,
     setActiveTab,
     showToast,
@@ -202,6 +203,7 @@ const rowFocusTarget = (row, el) => {
 };
 
 export const refreshPaperDisplays = (id, { paperView = true } = {}) => {
+    refreshPaperViewBadge(id); // whatever the fields: an edit may have released the Provenance
     const row = findEl({ element: `memory-container--${id}` });
     if (row && !row.classList.contains("is-edit") && state.papers[id]) {
         // what the user opened in the row stays open (a visit, here or elsewhere, re-renders
@@ -256,6 +258,7 @@ export const followMemoryChanges = ({ paperView = () => true } = {}) =>
  */
 export const applyMemoryChanges = (ids, { paperView = () => true } = {}) => {
     for (const id of ids) {
+        refreshPaperViewBadge(id);
         if (state.papers[id]) openEditors.get(id)?.(state.papers[id]);
         else openEditors.delete(id); // deleted elsewhere: its row and form go below
     }

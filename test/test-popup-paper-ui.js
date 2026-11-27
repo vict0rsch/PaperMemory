@@ -654,6 +654,45 @@ describe("Test PaperMemory Popup UI - Known Paper Page", function () {
             expect(await PMPage.$("#popup-paper-main .pm-agent")).toBeNull();
         });
 
+        it("should fade the badge when an edit releases the Provenance, without reopening, and say who added the paper in the Info panel", async function () {
+            const added = structuredClone(testData);
+            added[arxivPaperId].provenance = {
+                clientId: "client-1",
+                clientName: "Claude Code",
+                sessionHash: "s".repeat(64),
+                projectHash: "h".repeat(64),
+                projectLabel: "GAN survey",
+                addedAt: "2026-11-20T12:00:00.000Z",
+                reason: "The CycleGAN baseline",
+            };
+            await setStorage(PMPage, "papers", added);
+            await setupPopupWithMockedTab(PMPage, arxivPaperUrl, arxivPaperId);
+            const badge = () =>
+                PMPage.$eval("#popup-paper-main .pm-agent", (el) =>
+                    el.classList.contains("is-released"),
+                );
+            expect(await badge()).toBe(false);
+            // the Info panel, reachable by keyboard, has the row too (text only)
+            await PMPage.click("#popup-info-button");
+            expect((await infoPanel()).fields["Added by"]).toBe(
+                "Claude Code · project GAN survey",
+            );
+            await PMPage.click("#popup-info-button");
+            // an edit here (favourite): released, the badge is quieter without reopening
+            await PMPage.click(`[id="checkFavorite--${arxivPaperId}"]`);
+            await PMPage.waitForFunction(() =>
+                document
+                    .querySelector("#popup-paper-main .pm-agent")
+                    ?.classList.contains("is-released"),
+            );
+            expect(
+                (await getMemoryPapers(PMPage))[arxivPaperId].provenance.releasedAt,
+            ).toEqual(expect.any(String));
+            expect(
+                await PMPage.$eval("#popup-paper-main .pm-agent", (el) => el.dataset.tip),
+            ).toBe("Added by Claude Code for project GAN survey on 20 Nov 2026");
+        });
+
         it("should open the Info panel from the status line's ⓘ and close it on a second click or outside", async function () {
             await setupPopupWithMockedTab(PMPage, arxivPaperUrl, arxivPaperId);
             expect(await infoPanel()).toBe(null);

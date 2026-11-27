@@ -74,7 +74,7 @@ const sourceAndId = (paper) => {
 };
 
 /**
- * The seven details of a paper (the ⓘ Info panel of rows and of the paper view): added, last opened,
+ * The details of a paper (the ⓘ Info panel of rows and of the paper view): added, last opened,
  * visits, source + ID, publication (only with a venue), citation key, PDF file (only with
  * one). Escaped.
  * @param {object} paper
@@ -88,6 +88,7 @@ export const getPaperInfoHTML = (paper) => {
     const file = state.files?.[paper.id];
     return [
         ["Added", shortDate(paper.addDate)],
+        ["Added by", provenanceInfo(paper.provenance)],
         ["Last opened", openedDate(paper.lastOpenDate)],
         ["Visits", paper.count ?? ""],
         ["Source", sourceAndId(paper)],
@@ -139,6 +140,19 @@ const provenanceText = ({ clientName, projectLabel, addedAt }) => {
     const project = cleanClientName(String(projectLabel ?? ""));
     const date = new Date(addedAt);
     return `Added by ${name}${project ? ` for project ${project}` : ""}${isNaN(date) ? "" : ` on ${shortDate(date)}`}`;
+};
+
+/**
+ * The Info panel's "Added by" value: "Claude Code · project GAN survey", cleaned like
+ * provenanceText (an agent's text, escaped with the other details)
+ * @param {object} [provenance]
+ * @returns {string} "" without Provenance
+ */
+const provenanceInfo = (provenance) => {
+    if (!provenance) return "";
+    const name = cleanClientName(String(provenance.clientName ?? "")) || "an agent";
+    const project = cleanClientName(String(provenance.projectLabel ?? ""));
+    return project ? `${name} · project ${project}` : name;
 };
 
 /**

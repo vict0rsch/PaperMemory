@@ -810,7 +810,7 @@ describe("Test PaperMemory fullMemory page", function () {
         expect(await page.$$eval("#m-tbody tr.is-selected", (trs) => trs.length)).toBe(
             3,
         );
-        // several tags: only the papers that have one get an operation
+        // every selected paper gets an operation: the queue decides from the stored tags
         expect(await page.evaluate(() => window.__ops.length)).toBe(1);
         await page.click('[data-bulk="untag"]');
         await page.waitForSelector("#o-dialog[open] .m-untag");
@@ -823,6 +823,7 @@ describe("Test PaperMemory fullMemory page", function () {
         expect(ops.op).toBe("batch");
         expect(ops.ops.map((o) => [o.op, o.id, o.tags.sort()]).sort()).toEqual([
             ["removeTags", CG, ["proj-thesis", "vision"]],
+            ["removeTags", JMLR, ["proj-thesis", "vision"]],
             ["removeTags", RSC, ["proj-thesis", "vision"]],
         ]);
         await page.waitForFunction(
@@ -834,6 +835,77 @@ describe("Test PaperMemory fullMemory page", function () {
         expect(after[RSC].tags).toEqual(["microscopy", "to-read"]);
         expect(after[CG].tags).toEqual(["gan", "proj-gan-survey", "zebra"]);
         expect(after[JMLR].tags).toEqual(["baselines", "optimization"]);
+    });
+
+    it("should count a tag once per paper, even when a paper has it twice", async function () {
+        const data = withTags();
+        data[CG].tags = ["review", "review", "gan"];
+        data[JMLR].tags = ["review"];
+        await open(1440, data);
+        await page.click(`${row(CG)} .m-select`);
+        await page.click(`${row(JMLR)} .m-select`);
+        await page.click('[data-bulk="untag"]');
+        await page.waitForSelector("#o-dialog[open] .m-untag");
+        expect((await untagDialog()).groups).toEqual([["Tags", ["review 2/2", "gan 1/2"]]]);
+    });
+
+    it("should report what the queue changed: a tag already removed elsewhere is not claimed, and nothing changed says so", async function () {
+        await open(1440, withTags());
+        await page.click(`${row(CG)} .m-select`);
+        await page.click(`${row(JMLR)} .m-select`);
+        await page.click('[data-bulk="untag"]');
+        await page.waitForSelector("#o-dialog[open] .m-untag");
+        await page.click('#o-dialog input[value="zebra"]');
+        // right before the batch leaves this page: zebra removed from CG in storage, a write
+        // this page has not seen yet
+        await page.evaluate(() => {
+            const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+            chrome.runtime.sendMessage = (msg, cb) => {
+                if (msg?.type !== "memory" || msg.op?.op !== "batch")
+                    return send(msg, cb);
+                chrome.storage.local.get("papers", ({ papers }) => {
+                    for (const p of Object.values(papers))
+                        p.tags = (p.tags ?? []).filter((t) => t !== "zebra");
+                    chrome.storage.local.set({ papers }, () => send(msg, cb));
+                });
+            };
+        });
+        await page.click('#o-dialog-foot [value="remove"]');
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#popup-feedback-copied span")?.textContent ===
+                "No selected paper had these tags any more",
+        );
+    });
+
+    it("should remove a tag another context added meanwhile, from every selected paper", async function () {
+        await open(1440, withTags());
+        await page.click(`${row(CG)} .m-select`);
+        await page.click(`${row(JMLR)} .m-select`);
+        await page.click('[data-bulk="untag"]');
+        await page.waitForSelector("#o-dialog[open] .m-untag");
+        await page.click('#o-dialog input[value="zebra"]');
+        // JMLR gets zebra in storage, unseen by this page, right before the batch leaves
+        await page.evaluate((id) => {
+            const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+            chrome.runtime.sendMessage = (msg, cb) => {
+                if (msg?.type !== "memory" || msg.op?.op !== "batch")
+                    return send(msg, cb);
+                chrome.storage.local.get("papers", ({ papers }) => {
+                    papers[id].tags.push("zebra");
+                    chrome.storage.local.set({ papers }, () => send(msg, cb));
+                });
+            };
+        }, JMLR);
+        await page.click('#o-dialog-foot [value="remove"]');
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#popup-feedback-copied span")?.textContent ===
+                "Removed zebra from 2 papers",
+        );
+        const { papers } = await stored();
+        expect(papers[CG].tags).not.toContain("zebra");
+        expect(papers[JMLR].tags).not.toContain("zebra");
     });
 
     it("should leave out the papers deleted elsewhere while the Remove tags dialog is open, and change nothing on Esc", async function () {

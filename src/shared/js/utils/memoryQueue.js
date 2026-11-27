@@ -340,10 +340,11 @@ const apply = async (memory, op, ctx) => {
             if (!isPaperId(op.id) || !papers[op.id]) return keep({ missing: true });
             const paper = papers[op.id];
             const tags = (paper.tags ?? []).filter((t) => !op.tags.includes(t));
-            if (tags.length === (paper.tags ?? []).length) return keep({ paper });
+            if (tags.length === (paper.tags ?? []).length)
+                return keep({ paper, changed: false });
             paper.tags = tags;
             releaseProvenance(paper); // the user's edit
-            return done({ paper });
+            return done({ paper, changed: true });
         }
         case "agent": {
             // Agent access's changes (agentAccess.js), from the background only: no message
