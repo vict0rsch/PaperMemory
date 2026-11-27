@@ -4,6 +4,7 @@ import { knownPaperPages } from "@pmu/sources/index.js";
 import { getDisplayId, isPdfUrl, escapeHtml, arxivIdFromPaperID } from "@pmu/functions.js";
 import { bibtexToObject } from "@pmu/bibtexParser.js";
 import { formatVenue } from "@pmu/venues.js";
+import { cleanClientName } from "@pmu/agentOps.js";
 import { icon } from "@pm/popup/js/icons.js";
 /** "2 h", "1 d", "3 wk", then "Mar 2025": how long ago a paper was last opened */
 export const timeAgo = (date) => {
@@ -116,6 +117,45 @@ const infoButton = (cls, label, attrs = "") =>
     `<button type="button" class="pm-info-btn ${cls}" ${attrs} aria-label="${label}" data-tip="Info" data-tip-key="d" aria-haspopup="dialog" aria-expanded="false">${icon("info")}</button>`;
 
 /**
+ * The badge of a paper an agent added (its Provenance), quieter once the user opened or
+ * edited it (released). Its label is not in this HTML: labelAgentBadges sets it.
+ * @param {object} paper
+ * @returns {string} HTML, "" without Provenance
+ */
+export const agentBadgeHTML = (paper) =>
+    paper.provenance
+        ? `<span class="pm-agent${paper.provenance.releasedAt ? " is-released" : ""}" role="img" data-agent="${escapeHtml(paper.id)}">${icon("bot")}</span>`
+        : "";
+
+/**
+ * "Added by Claude Code for project Survey on 3 Mar 2025". The client's name and the
+ * Project label are an agent's text: cleaned as PaperMemory shows a client's name (no
+ * invisible or bidi characters), and only ever used as text.
+ * @param {object} provenance
+ * @returns {string}
+ */
+const provenanceText = ({ clientName, projectLabel, addedAt }) => {
+    const name = cleanClientName(String(clientName ?? "")) || "an agent";
+    const project = cleanClientName(String(projectLabel ?? ""));
+    const date = new Date(addedAt);
+    return `Added by ${name}${project ? ` for project ${project}` : ""}${isNaN(date) ? "" : ` on ${shortDate(date)}`}`;
+};
+
+/**
+ * Labels the agent badges in root (agentBadgeHTML) from their paper's Provenance, through
+ * the DOM: aria-label and tooltip (data-tip, which tooltip.js shows as text)
+ * @param {ParentNode} root
+ */
+export const labelAgentBadges = (root) =>
+    root?.querySelectorAll("[data-agent]").forEach((el) => {
+        const provenance = state.papers[el.dataset.agent]?.provenance;
+        if (!provenance) return;
+        const text = provenanceText(provenance);
+        el.setAttribute("aria-label", text);
+        el.dataset.tip = text;
+    });
+
+/**
  * A paper in the Memory list: title, favourite
  * and last-opened time, venue · authors, all tags, the note (3 lines, then "more…") and the
  * quiet action line. The row is the only Tab stop: its buttons have tabindex -1 and keys.
@@ -171,6 +211,7 @@ export const getMemoryItemHTML = (paper) => {
             </div>
             <div class="pm-item-side">
                 <button type="button" class="pm-item-fav memory-item-favorite" tabindex="-1" aria-pressed="${fav}" aria-label="${fav ? "Remove from favourites" : "Add to favourites"}" data-tip="${fav ? "Remove from favourites" : "Add to favourites"}">${icon("star")}</button>
+                ${agentBadgeHTML(paper)}
                 <time datetime="${escapeHtml(paper.lastOpenDate ?? "")}" data-tip="Last opened ${escapeHtml(dateAndTime(paper.lastOpenDate))}" aria-label="Last opened ${escapeHtml(dateAndTime(paper.lastOpenDate))}">${escapeHtml(lastOpen)}</time>
                 ${infoButton("memory-item-info", "Info (d)", 'tabindex="-1"')}
             </div>
@@ -388,6 +429,7 @@ export const getPopupPaperHTML = (paper, currentUrl, is, { downloadKey }) => {
             <div class="pm-pv-status">
                 <span class="pm-badge pm-badge-ok">${icon("check", "pm-i-sm")}In your Memory</span>
                 <span>Added ${escapeHtml(shortDate(paper.addDate))} · ${visits}</span>
+                ${agentBadgeHTML(paper)}
                 <span class="pm-spacer"></span>
                 ${infoButton("pm-pv-info", "Info (d)", 'id="popup-info-button" aria-controls="popup-info-panel"')}
                 <button class="pm-iconbtn pm-pv-fav" id="checkFavorite--${id}" aria-pressed="${!!paper.favorite}" aria-label="Favourite" data-tip="Favourite">
