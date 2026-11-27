@@ -720,20 +720,24 @@ const bulk = async (action) => {
         } else if (action === "untag") {
             const counts = new Map();
             for (const id of ids)
-                for (const t of state.papers[id].tags ?? [])
+                for (const t of new Set(state.papers[id].tags ?? []))
                     counts.set(t, (counts.get(t) ?? 0) + 1);
             if (!counts.size) return showToast(`No tags on ${plural(n, "paper")}`);
             const tags = new Set(await askRemoveTags(counts, n));
-            // papers deleted elsewhere while the dialog was open are left out, and so are
-            // those with none of the tags
-            const live = ids.filter((id) =>
-                state.papers[id]?.tags?.some((t) => tags.has(t)),
-            );
-            if (!live.length) return;
+            // papers deleted elsewhere while the dialog was open are left out. The others all
+            // get the operation: the queue reads the tags as stored now (another context may
+            // have added one this page has not seen) and skips what is missing or unchanged
+            const live = ids.filter((id) => state.papers[id]);
+            if (!tags.size || !live.length) return;
             const ops = live.map((id) => ({ op: "removeTags", id, tags: [...tags] }));
-            if (!saved(await memoryOp({ op: "batch", ops }))) return;
+            const answer = await memoryOp({ op: "batch", ops });
+            if (!saved(answer)) return;
+            const changed = (answer.result?.results ?? []).filter(
+                (r) => r?.changed,
+            ).length;
+            if (!changed) return showToast("No selected paper had these tags any more");
             const removed = tags.size === 1 ? [...tags][0] : plural(tags.size, "tag");
-            showToast(`Removed ${removed} from ${plural(live.length, "paper")}`);
+            showToast(`Removed ${removed} from ${plural(changed, "paper")}`);
         } else if (action === "delete") {
             const ok = await confirmDialog({
                 title: n === 1 ? "Delete 1 paper?" : `Delete ${n} papers?`,

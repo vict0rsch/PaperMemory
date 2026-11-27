@@ -48,6 +48,7 @@ import { bibtexToObject, bibtexToString } from "@pmu/bibtexParser.js";
 import { initSyncAndState, pushToRemote } from "@pmu/sync.js";
 import { getSource, knownPaperPages } from "@pmu/sources/index.js";
 import {
+    agentBadgeHTML,
     authorList,
     getNotPaperHTML,
     getNoticeBannerHTML,
@@ -804,6 +805,29 @@ export const startPaperEdit = () => {
     editCodeLink(false);
     editNote(false);
     paperTagField?.focus();
+};
+
+/**
+ * Brings the paper view's agent badge up to date with the paper's Provenance: shown or not,
+ * its label, quieter once released (an edit, here or elsewhere, releases it)
+ * @param {string} id
+ */
+export const refreshPaperViewBadge = (id) => {
+    if (state.currentId !== id) return;
+    const status = findEl({ element: "popup-paper-main" })?.querySelector(".pm-pv-status");
+    if (!status) return;
+    const provenance = state.papers[id]?.provenance;
+    let badge = status.querySelector(".pm-agent");
+    if (!provenance) return badge?.remove();
+    if (!badge) {
+        status
+            .querySelector(".pm-spacer")
+            ?.insertAdjacentHTML("beforebegin", agentBadgeHTML(state.papers[id]));
+        badge = status.querySelector(".pm-agent");
+        paintIcons(status);
+    }
+    badge.classList.toggle("is-released", !!provenance.releasedAt);
+    labelAgentBadges(status);
 };
 
 /**

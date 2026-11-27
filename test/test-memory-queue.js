@@ -253,6 +253,8 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(chrome.store.papers.b.provenance).toEqual({ clientId: "c" });
         expect(chrome.store.papers.gone).toBeUndefined(); // never re-created
         expect(answer.result.results[2]).toEqual({ missing: true });
+        // what changed, for the page's toast
+        expect(answer.result.results.map((r) => r.changed)).toEqual([true, false, undefined]);
         expect(chrome.store.papersRevision).toBe(4);
     });
 
