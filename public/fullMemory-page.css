@@ -490,6 +490,67 @@ th[aria-sort="ascending"] .m-sort .pm-i {
     height: 26px;
 }
 
+/* ---------- Find published versions (Unpublished filter): a run, its proposals ---------- */
+.m-pubrun {
+    margin-top: var(--pm-s-4);
+    padding: 10px var(--pm-s-4);
+}
+.m-pubrun:not([hidden]) + .m-tablecard {
+    margin-top: var(--pm-s-3);
+}
+.m-pubrun-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px var(--pm-s-2);
+}
+#m-pubrun-head:not([hidden]) + #m-pubrun-run {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--pm-border);
+}
+.m-pubrun-status {
+    min-width: 0;
+    color: var(--pm-text-2);
+    font-size: var(--pm-fs-sm);
+    overflow-wrap: anywhere;
+}
+.m-pubrun .m-pubrun-x {
+    width: 26px;
+    height: 26px;
+}
+.m-pubrun-list {
+    max-height: min(320px, 40vh);
+    margin-top: 6px;
+    overflow-y: auto;
+}
+.m-pubrun-list:empty {
+    display: none;
+}
+.m-pubrun-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 0;
+    border-top: 1px solid var(--pm-border);
+    font-size: var(--pm-fs-sm);
+    white-space: nowrap;
+}
+.m-pubrun-row .m-pubrun-ptitle {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--pm-text);
+    text-overflow: ellipsis;
+}
+.m-pubrun-row .m-pubrun-venue {
+    color: var(--pm-text);
+    font-weight: var(--pm-fw-medium);
+}
+.m-pubrun-row .m-pubrun-via,
+.m-pubrun-row .m-pubrun-arrow {
+    color: var(--pm-text-3);
+}
+
 /* ---------- detail pane ---------- */
 .m-detail {
     position: sticky;
@@ -769,6 +830,7 @@ body[data-layout="narrow"] .m-app {
 body[data-layout="narrow"] .m-side,
 body[data-layout="narrow"] .m-detail,
 body[data-layout="narrow"] .m-tablecard,
+body[data-layout="narrow"] .m-pubrun,
 body[data-layout="narrow"] .m-foot {
     display: none !important;
 }

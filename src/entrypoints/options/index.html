@@ -688,40 +688,23 @@
                                     Find published versions of preprints
                                 </div>
                                 <div class="pm-row-help">
-                                    <span id="preprints-help"></span> PaperMemory looks
-                                    them up on DBLP, CrossRef, Semantic Scholar and
-                                    OpenAlex, and asks before changing anything.
+                                    In the Memory, the Unpublished list has the papers
+                                    with no venue yet: PaperMemory looks them up on
+                                    DBLP, CrossRef, Semantic Scholar and OpenAlex, and
+                                    asks before changing anything.
                                 </div>
                             </div>
-                            <button
-                                type="button"
-                                class="pm-btn pm-btn-primary"
-                                id="start-matching"
-                            >
-                                Check preprints
-                            </button>
+                            <a
+                                class="pm-btn"
+                                id="open-unpublished"
+                                href="/fullMemory.html#unpublished"
+                                target="_blank"
+                                aria-label="Open the unpublished papers (opens in a new tab)"
+                                data-tip="Open the Memory's Unpublished list in a new tab"
+                                >Open unpublished papers
+                                <i data-i="open" class="pm-i-sm"></i
+                            ></a>
                         </div>
-                        <div class="o-matching" id="matching-progress-container" hidden>
-                            <div class="o-progress">
-                                <div id="manual-parsing-progress-bar"></div>
-                            </div>
-                            <div
-                                class="o-matching-status"
-                                id="matching-status"
-                                aria-live="polite"
-                            >
-                                <span>
-                                    <span id="matching-status-index"></span> /
-                                    <span id="matching-status-total"></span>
-                                </span>
-                                <span id="matching-status-title"></span>
-                                <span class="o-muted"
-                                    >Looking on
-                                    <span id="matching-status-provider"></span
-                                ></span>
-                            </div>
-                        </div>
-                        <div class="o-updates" id="updates-to-confirm"></div>
                         <div
                             class="pm-row o-row"
                             data-s

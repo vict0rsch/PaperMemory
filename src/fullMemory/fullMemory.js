@@ -29,6 +29,7 @@ import { formatVenue } from "@pmu/venues.js";
 import { addListener } from "@pmu/miniquery.js";
 import { cleanAgentText, cleanClientName } from "@pmu/agentOps.js";
 import {
+    PUBLISHED_SERVICES,
     findPublished,
     isUnpublished,
     publishedFields,
@@ -348,9 +349,12 @@ const hasFile = (id) => {
     return !!file && (!!file.id || file.id === 0);
 };
 
-// Find published version (the pane's Info): each paper's search, kept here as the pane is
-// drawn again: {state: "checking", provider} | {state: "found", match, source} |
-// {state: "none"} | {state: "failed", failed: [services]}
+/** Still in the Memory, and still with no venue (a search's result is dropped otherwise) */
+const stillUnpublished = (id) => !!state.papers[id] && isUnpublished(state.papers[id]);
+
+// Find published version (the pane's Info) and a run's searches (checkPublication): each
+// paper's, kept here as the pane is drawn again: {state: "checking", provider, done} |
+// {state: "found", match, source} | {state: "none"} | {state: "failed", failed: [services]}
 const publications = new Map();
 
 /**
@@ -566,6 +570,7 @@ const renderSelection = () => {
     );
     $("m-bulk-count").textContent = `${n} selected`;
     bar.setAttribute("aria-label", `Actions for the ${plural(n, "selected paper")}`);
+    renderRunHead(); // "Find published versions (N selected)"
 };
 
 const toggleSelected = (id, on = !ui.selected.has(id)) => {
@@ -936,54 +941,73 @@ const toggleFavourite = async (id) => {
 const markReviewed = async (id) => saved(await memoryOp({ op: "release", id }));
 
 /**
- * Find published version: DBLP, CrossRef, Semantic Scholar then OpenAlex, from this page,
- * the status in the pane (ui.busy is not held: the views follow the Memory meanwhile). A
- * click while it looks is ignored; a paper deleted or given a venue meanwhile gets no result.
+ * A paper's search for its published version, the pane's or a run's: DBLP, CrossRef,
+ * Semantic Scholar then OpenAlex, from this page (ui.busy is not held: the views follow the
+ * Memory meanwhile). Its status is in `publications`, shown by the pane and the run's line;
+ * one search at a time per paper (asked again meanwhile: the same answer, nothing asked).
+ * A paper deleted or given a venue meanwhile gets no result, nor one a run's Stop ended.
  * @param {string} id
+ * @param {AbortSignal} [signal] A run's Stop
+ * @returns {Promise<object>} findPublished's answer
  */
-const findPublication = async (id) => {
-    const paper = state.papers[id];
-    if (!isUnpublished(paper) || publications.get(id)?.state === "checking") return;
-    const show = (status) => {
-        publications.set(id, status);
+const checkPublication = (id, signal) => {
+    const known = publications.get(id);
+    if (known?.state === "checking") return known.done;
+    const status = { state: "checking", provider: "" };
+    publications.set(id, status);
+    const show = () => {
         renderPaneOf(id);
+        if (run?.current === id) renderRun();
     };
-    const { match, source, failed } = await findPublished(paper, (provider) =>
-        show({ state: "checking", provider }),
-    );
-    if (!state.papers[id] || !isUnpublished(state.papers[id])) {
-        publications.delete(id);
-        return renderPaneOf(id);
-    }
-    if (match) show({ state: "found", match, source });
-    else show(failed.length ? { state: "failed", failed } : { state: "none" });
+    const progress = (provider) => {
+        status.provider = provider;
+        show();
+    };
+    status.done = (async () => {
+        const result = await findPublished(state.papers[id], progress, { signal });
+        const { match, source, failed, stopped } = result;
+        if (stopped || !stillUnpublished(id)) publications.delete(id);
+        else if (match) publications.set(id, { state: "found", match, source });
+        else if (failed.length) publications.set(id, { state: "failed", failed });
+        else publications.set(id, { state: "none" });
+        show();
+        return result;
+    })();
+    return status.done;
+};
+
+/** Find published version (the pane): a click while it looks asks nothing more */
+const findPublication = (id) => {
+    if (stillUnpublished(id)) checkPublication(id);
 };
 
 /**
- * Apply: what the options page's Accept writes (publishedFields), on the paper as stored (a
- * note or DOI written meanwhile wins). Publication fields are no review: an agent's paper
+ * The write of a published version (Apply, Accept): publishedFields on the paper as stored
+ * (a note or DOI written meanwhile wins). Publication fields are no review: an agent's paper
  * keeps its Provenance. The views follow the write (onPapersChange).
  * @param {string} id
+ * @param {object} match findPublished's match
+ * @returns {object} The Memory operation
  */
+const publicationOp = (id, match) => ({
+    op: "patch",
+    id,
+    fields: publishedFields(state.papers[id], match),
+    ifEmpty: ["note", "doi"],
+    enrichment: true,
+});
+
+/** Apply: a paper given a venue meanwhile gets nothing, its result is dropped */
 const applyPublication = async (id) => {
     const found = publications.get(id);
-    const paper = state.papers[id];
     if (found?.state !== "found") return;
-    // given a venue meanwhile: the result is dropped
-    if (!isUnpublished(paper)) {
+    if (!stillUnpublished(id)) {
         publications.delete(id);
         return renderPaneOf(id);
     }
-    const answer = await memoryOp({
-        op: "patch",
-        id,
-        fields: publishedFields(paper, found.match),
-        ifEmpty: ["note", "doi"],
-        enrichment: true,
-    });
-    if (!saved(answer)) return;
+    if (!saved(await memoryOp(publicationOp(id, found.match)))) return;
     publications.delete(id);
-    pushToRemote(); // the gist follows, as for the options page's Accept
+    pushToRemote(); // the gist follows, as for an accepted proposal
 };
 
 const dismissPublication = (id) => {
@@ -1056,6 +1080,240 @@ const runKey = (key, id) => {
     else if (key === "dismiss") dismissPublication(id);
     else return false;
     return true;
+};
+
+// ---------------------------------------------
+// -----  Find published versions (a run)  -----
+// ---------------------------------------------
+
+// The Unpublished filter's run: one at a time, over the papers listed or those selected
+// among them, one paper after the other (checkPublication: a paper the pane is checking is
+// not asked twice). It goes on whatever is shown meanwhile, and its line and proposals stay
+// until closed. {ids, index, current, running, checked, found, unchecked, streak, end,
+// stopper: AbortController, proposals: Map id -> {match, row}}
+let run = null;
+// every service failed for this many papers in a row: they are not answering, the run stops
+const RUN_FAILURES = 3;
+
+const unpublishedOn = () => state.memoryFilters.some((f) => f.type === "unpublished");
+
+/** The papers a run checks: those selected, else every paper listed (no venue yet) */
+const runTargets = () =>
+    state.papersList
+        .filter((p) => (!ui.selected.size || ui.selected.has(p.id)) && isUnpublished(p))
+        .map((p) => p.id);
+
+/** A title on one line, cut to 48 characters (not inside one) */
+const shortTitle = (title) => {
+    const chars = [...title.replace(/\s+/g, " ").trim()];
+    return chars.length > 48
+        ? `${chars.slice(0, 47).join("").trimEnd()}…`
+        : chars.join("");
+};
+
+/** The panel's head, with the Unpublished filter: how many papers, Find published versions */
+const renderRunHead = () => {
+    const on = unpublishedOn();
+    $("m-pubrun").hidden = !on && !run;
+    $("m-pubrun-head").hidden = !on;
+    if (!on) return;
+    $("m-pubrun-title").textContent =
+        `Unpublished preprints · ${state.papersList.length}`;
+    const start = $("m-pubrun-start");
+    start.querySelector("span").textContent = ui.selected.size
+        ? `Find published versions (${ui.selected.size} selected)`
+        : "Find published versions";
+    start.disabled = !!run?.running || !runTargets().length;
+};
+
+/** The run's line: where it is (Stop) or how it ended (Close), Accept all with proposals */
+const renderRun = () => {
+    $("m-pubrun-run").hidden = !run;
+    renderRunHead();
+    if (!run) return;
+    const paper = state.papers[run.current];
+    $("m-pubrun-status").textContent = run.running
+        ? [
+              `Checking ${run.index} / ${run.ids.length}`,
+              publications.get(run.current)?.provider,
+              paper && `“${shortTitle(paper.title)}”`,
+          ]
+              .filter(Boolean)
+              .join(" · ")
+        : run.end;
+    $("m-pubrun-stop").hidden = !run.running;
+    $("m-pubrun-stop").disabled = run.stopper.signal.aborted;
+    $("m-pubrun-close").hidden = run.running;
+    $("m-pubrun-accept-all").hidden = !run.proposals.size;
+};
+
+/** A published version the run found: "Title → Venue Year via service [Accept] [Skip]" */
+const addProposal = (id, { match, source }) => {
+    // the services' and the paper's text: only ever set as text
+    const make = (tag, className, text = "") => {
+        const el = document.createElement(tag);
+        el.className = className;
+        el.textContent = text;
+        return el;
+    };
+    const button = (act, label, kind) => {
+        const b = make("button", `pm-btn ${kind} pm-btn-sm`, label);
+        b.type = "button";
+        b.dataset.pub = act;
+        return b;
+    };
+    const paper = state.papers[id];
+    const venue = formatVenue({
+        venue: match.venue,
+        venueFull: match.venueFull,
+        year: match.year || paper.year,
+    }).short;
+    const row = make("div", "m-pubrun-row");
+    row.dataset.id = id;
+    row.append(
+        make("span", "m-pubrun-ptitle", paper.title.replace(/\s+/g, " ")),
+        make("span", "m-pubrun-arrow", "→"),
+        make("span", "m-pubrun-venue", venue),
+        make("span", "m-pubrun-via", `via ${source}`),
+        make("span", "pm-spacer"),
+        button("accept", "Accept", "pm-btn-primary"),
+        button("skip", "Skip", "pm-btn-ghost"),
+    );
+    run.proposals.set(id, { match, row });
+    $("m-pubrun-list").append(row);
+};
+
+/** A proposal goes; the focus, when it was in its row, to the next row's (or Close) */
+const dropProposal = (id) => {
+    const row = run?.proposals.get(id)?.row;
+    if (!row) return;
+    const focused = row.contains(document.activeElement);
+    const next = row.nextElementSibling ?? row.previousElementSibling;
+    row.remove();
+    run.proposals.delete(id);
+    if (focused) (next?.querySelector("[data-pub]") ?? $("m-pubrun-close")).focus();
+};
+
+/** The proposals of papers deleted or given a venue since they were found go */
+const pruneProposals = () => {
+    if (!run) return;
+    for (const id of [...run.proposals.keys()])
+        if (!stillUnpublished(id)) dropProposal(id);
+    renderRun();
+};
+
+/**
+ * Find published versions: the run over runTargets. A paper deleted or given a venue since
+ * it started is not asked; Stop ends it once the service being asked answers; it stops by
+ * itself when every service failed for RUN_FAILURES papers in a row.
+ */
+const startRun = async () => {
+    if (run?.running) return;
+    const ids = runTargets();
+    if (!ids.length) return;
+    const r = (run = {
+        ids,
+        index: 0,
+        current: null,
+        running: true,
+        checked: 0,
+        found: 0,
+        unchecked: 0, // no match, and a service failed
+        streak: 0,
+        end: "",
+        stopper: new AbortController(),
+        proposals: new Map(),
+    });
+    $("m-pubrun-list").textContent = "";
+    renderRun();
+    for (const id of ids) {
+        if (r.stopper.signal.aborted) break;
+        r.index++;
+        if (!stillUnpublished(id)) continue;
+        r.current = id;
+        renderRun();
+        const result = await checkPublication(id, r.stopper.signal);
+        if (result.stopped) break;
+        r.checked++;
+        if (result.match && stillUnpublished(id)) {
+            r.found++;
+            addProposal(id, result);
+        } else if (!result.match && result.failed.length) r.unchecked++;
+        r.streak =
+            result.failed.length === PUBLISHED_SERVICES.length ? r.streak + 1 : 0;
+        if (r.streak === RUN_FAILURES) {
+            r.end = `Stopped: ${PUBLISHED_SERVICES.join(", ")} are not answering — try again later`;
+            break;
+        }
+    }
+    r.running = false;
+    if (!r.end) {
+        const stopped = r.stopper.signal.aborted;
+        r.end = [
+            stopped
+                ? `Stopped · Checked ${r.checked} of ${ids.length}`
+                : `Checked ${r.checked}`,
+            `${r.found} found`,
+            r.unchecked && `${r.unchecked} couldn’t be checked`,
+        ]
+            .filter(Boolean)
+            .join(" · ");
+    }
+    renderRun();
+};
+
+/** Stop: no service is asked after the one being asked */
+const stopRun = () => {
+    run?.stopper.abort();
+    renderRun();
+};
+
+/** Close, once the run is over: its line and its proposals go */
+const closeRun = () => {
+    if (run?.running) return;
+    run = null;
+    $("m-pubrun-list").textContent = "";
+    renderRun();
+};
+
+/**
+ * Accept: what Apply writes (publicationOp), then the gist follows; a paper deleted or
+ * given a venue meanwhile gets nothing, its proposal goes. Not saved: the proposal stays.
+ * @param {string} id
+ * @param {HTMLButtonElement} button
+ */
+const acceptProposal = async (id, button) => {
+    const proposal = run?.proposals.get(id);
+    if (!proposal) return;
+    if (!stillUnpublished(id)) {
+        dropProposal(id);
+        return renderRun();
+    }
+    button.disabled = true;
+    if (!(await memoryOp(publicationOp(id, proposal.match))).ok) {
+        button.disabled = false;
+        button.textContent = "Couldn’t save — try again"; // the proposal stays
+        return;
+    }
+    dropProposal(id);
+    renderRun();
+    pushToRemote();
+};
+
+/** Accept all: the proposals left, in one queued operation (batch) */
+const acceptAllProposals = async () => {
+    pruneProposals();
+    const ids = [...(run?.proposals.keys() ?? [])];
+    if (!ids.length) return;
+    const ops = ids.map((id) => publicationOp(id, run.proposals.get(id).match));
+    const button = $("m-pubrun-accept-all");
+    button.disabled = true;
+    const answer = await memoryOp({ op: "batch", ops });
+    button.disabled = false;
+    if (!saved(answer)) return;
+    ids.forEach(dropProposal);
+    renderRun();
+    pushToRemote();
 };
 
 // --------------------------
@@ -1135,6 +1393,7 @@ const flushChanges = () => {
     if (isTable() || all) redrawList();
     else applyMemoryChanges(ids, { paperView: () => false });
     renderSidebar();
+    pruneProposals();
 };
 
 // ---------------------
@@ -1402,6 +1661,18 @@ const setupEvents = () => {
         const b = e.target.closest("[data-bulk]");
         b && bulk(b.dataset.bulk);
     });
+    $("m-pubrun-start").addEventListener("click", startRun);
+    $("m-pubrun-stop").addEventListener("click", stopRun);
+    $("m-pubrun-close").addEventListener("click", closeRun);
+    $("m-pubrun-accept-all").addEventListener("click", acceptAllProposals);
+    $("m-pubrun-list").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-pub]");
+        if (!b) return;
+        const id = b.closest(".m-pubrun-row").dataset.id;
+        if (b.dataset.pub === "accept") return acceptProposal(id, b);
+        dropProposal(id); // Skip
+        renderRun();
+    });
     $("m-detail").addEventListener("click", (e) => {
         const b = e.target.closest("[data-act]");
         if (!b || b.closest(".pm-edit") || !ui.current) return;
@@ -1487,6 +1758,9 @@ const setupEvents = () => {
         ids.forEach((id) => ui.pending.add(id));
         flushChanges();
     });
+    // fullMemory.html#unpublished (the options page's link): the Unpublished filter on
+    if (location.hash === "#unpublished")
+        state.memoryFilters = [{ type: "unpublished", value: "" }];
     makeMemoryHTML();
     window.__pmFullMemoryReady = true;
     await remote;

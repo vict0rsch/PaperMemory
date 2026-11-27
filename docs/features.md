@@ -85,7 +85,12 @@ When a published version is found:
 
 A preprint record (arXiv, bioRxiv, medRxiv, ChemRxiv) is never taken as the published version. Every service requires an exact title match, after ignoring case and punctuation.
 
-You can also look for a paper's published version yourself. In the [full-page Memory](getting-started.md#full-page-memory), the _Unpublished_ filter in the side bar lists the papers with no venue yet. Select one and click _Find published version_ in its Info section: DBLP, CrossRef, Semantic Scholar and OpenAlex are asked in turn, and the venue found is shown with _Apply_ and _Dismiss_. Nothing changes until you click _Apply_, which saves what the options page's _Check preprints_ saves when you accept a match. When a service cannot be reached (no answer, or it limits PaperMemory's requests), PaperMemory says so: try again later.
+You can also look for published versions yourself, in the [full-page Memory](getting-started.md#full-page-memory). Its _Unpublished_ filter, in the side bar, lists the papers with no venue yet (_Find published versions of preprints_ in the options page opens it):
+
+- _Find published versions_, above the list, checks the papers listed, or those you selected, one after the other: DBLP, CrossRef, Semantic Scholar and OpenAlex are asked in turn, for at most 30 seconds per paper. Each published version found is listed with _Accept_ and _Skip_, and _Accept all_ saves them all at once. _Stop_ ends the check once the service being asked answers. The check also stops by itself when every service fails for 3 papers in a row. At the end, it says how many papers it checked, how many published versions it found, and how many papers could not be fully checked (a service did not answer).
+- For one paper, _Find published version_ in its Info section shows the venue found with _Apply_ and _Dismiss_.
+
+Nothing changes until you accept or apply a published version: PaperMemory then saves its venue, its BibTeX, its year, and a note and a DOI if the paper has none. When a service cannot be reached (no answer, or it limits PaperMemory's requests), PaperMemory says so: try again later.
 
 ??? example "How each service is used"
 

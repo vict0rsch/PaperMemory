@@ -92,7 +92,7 @@ graph TB
     CScript -->|addOrUpdatePaper| Paper
     Popup --> Paper
     BibM --> Preprint
-    FullMem -->|Find published version| Preprint
+    FullMem -->|Find published versions| Preprint
     Paper --> Sources
     Paper --> Data
     Paper --> Preprint
@@ -261,12 +261,13 @@ last-writer-wins.
 ### Why the background worker brokers fetches
 
 Several source parsers (`arxiv.js` via `fetch-arxiv-meta`, `openreview` via
-`OpenReview*JSON`) and all preprint-matching calls are routed through the worker
-even though `fetch` exists in content scripts. The worker holds `host_permissions:
-["*://*/*"]`, so it can issue cross-origin requests without being subject to the
-visited page's CSP or CORS posture. Content scripts delegate via
-`sendMessageToBackground({ type: ... })`. Extension pages are the exception: the options
-page's Check preprints, the full-page Memory's Find published version and BibMatcher call
+`OpenReview*JSON`) and the pipeline's Google Scholar and Semantic Scholar lookups
+(`tryPreprintMatch`; its CrossRef, DBLP and OpenAlex lookups run where the pipeline runs)
+are routed through the worker even though `fetch` exists in content scripts. The worker
+holds `host_permissions: ["*://*/*"]`, so it can issue cross-origin requests without being
+subject to the visited page's CSP or CORS posture. Content scripts delegate via
+`sendMessageToBackground({ type: ... })`. Extension pages are the exception: the
+full-page Memory's Find published version(s) and BibMatcher (but for Google Scholar) call
 the matching services from the page (`findPublished` and the `try*` functions of
 `preprintMatching.js`), with the extension's host permissions and no visited page's CSP.
 
@@ -502,11 +503,15 @@ HuggingFace pages.
   background queue (bulk actions as one `batch`; bulk "Add tag" and "Remove tags" use the
   `addTags` and `removeTags` operations, which read the stored tags). The pane of a paper an
   agent added has an Agent section (client, Project label, reason, review status) whose
-  "Mark as reviewed", like the bulk "Mark reviewed", is the `release` operation. For a paper
-  with no venue (`isUnpublished`, also the sidebar's Unpublished filter), the pane's "Find
-  published version" asks the matching services from the page itself (`findPublished`,
-  `preprintMatching.js`; the status kept per paper in the page, `ui.busy` not held) and
-  "Apply" writes the options page's Accept fields as an `enrichment` `patch`. Views follow
+  "Mark as reviewed", like the bulk "Mark reviewed", is the `release` operation. With the
+  sidebar's Unpublished filter (`isUnpublished`; `fullMemory.html#unpublished`, the options
+  page's link), "Find published versions" checks the papers listed or selected, one after
+  the other, and lists the proposals (Accept, Skip, Accept all in one `batch`); Stop ends
+  it after the request in progress, and it stops when every service failed for 3 papers in
+  a row. For one paper, the pane's "Find published version" (Apply). Both ask the services
+  from the page (`findPublished`, `preprintMatching.js`: at most `FIND_TIMEOUT`, 30 s, per
+  paper), share each paper's search and its status (kept in the page, `ui.busy` not held),
+  and write the publication fields as an `enrichment` `patch`. Views follow
   `chrome.storage` changes (`onPapersChange`), held while an edit form, a dialog or a bulk
   action is in progress; no periodic reload. Sync status comes from `sync.js` as a
   `pm-sync-status` DOM event.
@@ -593,8 +598,8 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
   A page's `patch`, `addTags`, `removeTags`, `release` (Mark as reviewed) or a `merge` that
   is the user's edit (the user reviewing a paper) releases the paper's Provenance
   (`releasedAt`, without the client id and hashes); a `visit`, the pipeline's `merge` and
-  `patch` (marked `enrichment`, as are the options page's Accept and the full-page Memory's
-  Apply), the agent's own operations and `retag` keep it as it is. Two stored records of one
+  `patch` (marked `enrichment`, as are the full-page Memory's Accept and Apply of a
+  published version), the agent's own operations and `retag` keep it as it is. Two stored records of one
   paper merged into one (`reconcileRecords`) are released: one may be the user's. `release`
   answers `changed: false`, and writes nothing, when there is nothing to release.
   The queue ignores `provenance` in a page's fields and papers, so no page sets or

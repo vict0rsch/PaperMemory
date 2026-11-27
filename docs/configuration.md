@@ -165,7 +165,7 @@ Code links are added by hand on a paper, in its Code field. See [Code links](fea
 
 - **Auto-tagging**: rules that tag new papers whose title or authors match a pattern (a regular expression, case-insensitive). Leave a field empty to match everything.
 - **Tags**: rename a tag, merge tags that mean the same thing, or delete one. Changes apply to every paper with that tag. Filter the list, and sort it by use or A to Z.
-- **Find published versions of preprints**: _Check preprints_ looks up the preprints in your Memory on DBLP, CrossRef, Semantic Scholar and OpenAlex, and asks before changing anything. See [Preprint matching](features.md#preprint-matching).
+- **Find published versions of preprints**: opens the full-page Memory's _Unpublished_ list, where _Find published versions_ looks the papers up on DBLP, CrossRef, Semantic Scholar and OpenAlex, and asks before changing anything. See [Preprint matching](features.md#preprint-matching).
 - **Match a .bib file instead**: opens [BibMatcher](getting-started.md#bibmatcher).
 
 ### Import & export

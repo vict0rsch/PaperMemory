@@ -1,4 +1,4 @@
-// Preprint / publication discovery helpers (used by paper.js, background, bibMatcher, options,
+// Preprint / publication discovery helpers (used by paper.js, background, bibMatcher,
 // fullMemory).
 import {
     log,
@@ -575,8 +575,7 @@ export const tryPreprintMatch = async (paper) => {
 
 /**
  * A paper whose published version can be looked for: no publication venue yet, and not a
- * website (options' Check preprints, fullMemory's Unpublished filter and Find published
- * version)
+ * website (fullMemory's Unpublished filter, Find published version(s))
  * @param {object} paper
  * @returns {boolean}
  */
@@ -589,21 +588,41 @@ const PUBLISHED_SOURCES = [
     ["semanticscholar.org", trySemanticScholar],
     ["openalex.org", tryOpenAlex],
 ];
+/** The services findPublished asks, in order */
+export const PUBLISHED_SERVICES = PUBLISHED_SOURCES.map(([name]) => name);
+
+/** How long looking for one paper's published version may take, all services together (ms) */
+export const FIND_TIMEOUT = 30000;
 
 /**
- * A paper's published version, looked up on each service in turn (each request has the
- * MATCH_TIMEOUT deadline)
+ * A paper's published version, looked up on each service in turn, within FIND_TIMEOUT for
+ * all of them (each request also has the MATCH_TIMEOUT deadline)
  * @param {object} paper
  * @param {(name: string) => void} [onProvider] Gets each service's name before it is asked
- * @returns {Promise<{match?: object, source?: string, failed: string[]}>} The first match and
- *   the service that found it; `failed`: the services asked that gave no answer (no
- *   response, a timeout) or an error status (e.g. 429), unlike those answering no match
+ * @param {{signal?: AbortSignal, timeout?: number}} [opts] signal: once it is aborted, no
+ *   other service is asked (the one being asked is awaited); timeout: FIND_TIMEOUT
+ * @returns {Promise<{match?: object, source?: string, failed: string[], stopped?: boolean}>}
+ *   The first match and the service that found it; `failed`: the services that gave no
+ *   answer (no response, a timeout, none in the time left) or an error status (e.g. 429),
+ *   unlike those answering no match; `stopped`: the signal ended it before every service
+ *   was asked
  */
-export const findPublished = async (paper, onProvider = () => {}) => {
+export const findPublished = async (
+    paper,
+    onProvider = () => {},
+    { signal, timeout = FIND_TIMEOUT } = {},
+) => {
     const failed = [];
+    const end = Date.now() + timeout;
     for (const [name, find] of PUBLISHED_SOURCES) {
-        onProvider(name);
-        const match = await find(paper);
+        if (signal?.aborted) return { failed, stopped: true };
+        // no answer within the time left (none left: not asked), as no answer at all
+        let match;
+        const left = end - Date.now();
+        if (left > 0) {
+            onProvider(name);
+            match = await silentPromiseTimeout(find(paper), left);
+        }
         if (match?.venue) return { match, source: name, failed };
         if (!/^2\d\d$/.test(String(match?.status))) failed.push(name);
     }
@@ -611,9 +630,9 @@ export const findPublished = async (paper, onProvider = () => {}) => {
 };
 
 /**
- * What accepting a published version writes on the paper (options' Accept, fullMemory's
- * Apply): its venue, full venue and BibTeX, the publication's year when it differs, a note
- * and a DOI only where the paper has none
+ * What accepting a published version writes on the paper (fullMemory's Accept and Apply):
+ * its venue, full venue and BibTeX, the publication's year when it differs, a note and a
+ * DOI only where the paper has none
  * @param {object} paper The paper the match was found for
  * @param {object} match findPublished's match
  * @returns {object} The fields, without the empty ones

@@ -172,6 +172,57 @@
                     <div class="pm-sugg pm-tagpanel" id="memory-tag-panel" hidden></div>
                 </div>
 
+                <!-- 900px and wider, with the Unpublished filter: Find published versions of
+                     the papers listed (or those selected); a run's progress and proposals
+                     stay until closed (fullMemory.js) -->
+                <div class="o-card m-pubrun" id="m-pubrun" hidden>
+                    <div class="m-pubrun-line" id="m-pubrun-head">
+                        <b id="m-pubrun-title"></b>
+                        <span class="pm-spacer"></span>
+                        <button
+                            type="button"
+                            class="pm-btn pm-btn-sm"
+                            id="m-pubrun-start"
+                        >
+                            <i data-i="search"></i><span>Find published versions</span>
+                        </button>
+                    </div>
+                    <div id="m-pubrun-run" hidden>
+                        <div class="m-pubrun-line">
+                            <span
+                                class="m-pubrun-status"
+                                id="m-pubrun-status"
+                                role="status"
+                            ></span>
+                            <span class="pm-spacer"></span>
+                            <button
+                                type="button"
+                                class="pm-btn pm-btn-ghost pm-btn-sm"
+                                id="m-pubrun-stop"
+                            >
+                                Stop
+                            </button>
+                            <button
+                                type="button"
+                                class="pm-btn pm-btn-primary pm-btn-sm"
+                                id="m-pubrun-accept-all"
+                            >
+                                Accept all
+                            </button>
+                            <button
+                                type="button"
+                                class="pm-iconbtn m-pubrun-x"
+                                id="m-pubrun-close"
+                                aria-label="Close"
+                                data-tip="Close"
+                            >
+                                <i data-i="x" class="pm-i-sm"></i>
+                            </button>
+                        </div>
+                        <div class="m-pubrun-list" id="m-pubrun-list"></div>
+                    </div>
+                </div>
+
                 <!-- 900px and wider: the sortable table -->
                 <div class="o-card m-tablecard" id="m-tablecard">
                     <table class="m-table" aria-label="Your Memory">
