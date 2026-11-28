@@ -12,7 +12,6 @@ import {
     delay,
     escapeHtml,
     cleanPapers,
-    miniHash,
     copyTextToClipboard,
     downloadTextFile,
 } from "@pmu/functions.js";
@@ -25,6 +24,7 @@ import {
     updateDuplicatedUrls,
 } from "@pmu/data.js";
 import { memoryOp } from "@pmu/memoryQueue.js";
+import { titleKey } from "@pmu/preprintMatching.js";
 import { formatVenue } from "@pmu/venues.js";
 import { addListener } from "@pmu/miniquery.js";
 import { cleanAgentText, cleanClientName } from "@pmu/agentOps.js";
@@ -754,7 +754,7 @@ const askRemoveTags = async (counts, n) => {
 /** What deletePaperInStorage removes besides the Memory, for papers deleted in bulk */
 const forgetDeleted = async (papers) => {
     for (const paper of papers.filter(Boolean)) {
-        if (paper.title) delete state.titleHashToIds[miniHash(paper.title)];
+        if (paper.title) delete state.titleHashToIds[titleKey(paper.title)];
         await updateDuplicatedUrls(null, paper.id, true);
     }
 };

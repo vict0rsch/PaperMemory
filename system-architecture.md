@@ -354,7 +354,7 @@ fuzzy de-dup mechanisms keep the library clean:
   capture when it does not already resolve to the stored id (e.g. sources whose
   URLs carry no id). Keys are the full normalised URL (`miniHash` lowercases and
   strips non-word characters; it is not a hash).
-- **`titleHashToIds`** — `miniHash(title) → [ids]`, used by `findFuzzyPaperMatch` to
+- **`titleHashToIds`** — `titleKey(title) → [ids]` (article-insensitive: "the", "a", "an" ignored), used by `findFuzzyPaperMatch` to
   detect that a freshly parsed paper is the same work as an existing one under a
   different source (e.g. an arXiv preprint and its NeurIPS published version).
   `preprintSources` is consulted so a non-preprint match is preferred as the

@@ -20,15 +20,22 @@ import { semanticScholarVenue, abbreviateVenue } from "@pmu/venues.js";
 // -----  PREPRINT MATCHING  -----
 // -------------------------------
 
+const ARTICLES = ["the", "a", "an"];
+
 /**
  * A title compared loosely: lowercase letters (any script, accents dropped by NFKD) and
- * digits only
+ * digits only, without the articles "the", "a" and "an" (whole words only: "AI" and
+ * "A100" are kept)
  */
 export const titleKey = (title) =>
-    String(title ?? "")
-        .normalize("NFKD")
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]/gu, "");
+    (
+        String(title ?? "")
+            .normalize("NFKD")
+            .toLowerCase()
+            .match(/[\p{L}\p{N}]+/gu) ?? []
+    )
+        .filter((w) => !ARTICLES.includes(w))
+        .join("");
 
 /** Same title, never for empty keys (a title made of punctuation only matches nothing) */
 const sameTitle = (a, b) => {
@@ -267,8 +274,15 @@ const DBLP_SPARQL = "https://sparql.dblp.org/sparql";
  * @param {string} title
  * @returns {string}
  */
-/** The SPARQL filter's key (ASCII letters and digits); titleKey checks the hits after */
-const asciiKey = (title) => title.toLowerCase().replace(/[^a-z0-9]/g, "");
+/**
+ * The SPARQL filter's key (ASCII letters and digits, articles dropped like titleKey does);
+ * titleKey checks the hits after
+ */
+const asciiKey = (title) =>
+    title
+        .toLowerCase()
+        .replace(/\b(the|a|an)\b/g, " ")
+        .replace(/[^a-z0-9]/g, "");
 
 /** DBLP's volume / track qualifiers, not part of the venue: "NAACL-HLT (1)", "ICLR (Poster)" */
 const DBLP_TRACK =
@@ -297,7 +311,7 @@ SELECT ?p ?title ?venue ?year ?type ?doi WHERE {
   ?text ql:contains-entity ?title . ?text ql:contains-word "${words}" .
   ?p dblp:title ?title . ?p dblp:yearOfPublication ?year .
   OPTIONAL { ?p dblp:publishedIn ?venue } OPTIONAL { ?p dblp:bibtexType ?type } OPTIONAL { ?p dblp:doi ?doi }
-  FILTER(REPLACE(LCASE(STR(?title)), "[^a-z0-9]", "") = "${asciiKey(title)}")
+  FILTER(REPLACE(REPLACE(LCASE(STR(?title)), "\\\\b(the|a|an)\\\\b", " "), "[^a-z0-9]", "") = "${asciiKey(title)}")
 } LIMIT 20`;
 };
 

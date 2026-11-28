@@ -24,6 +24,7 @@ import {
 import { bibtexToString, bibtexToObject } from "@pmu/bibtexParser.js";
 import { getSource, knownPaperPages } from "@pmu/sources/index.js";
 import { sortMemory, makeTags } from "@pmu/state.js";
+import { titleKey } from "@pmu/preprintMatching.js";
 import { memoryOp, replaceMemory } from "@pmu/memoryQueue.js";
 
 /**
@@ -414,7 +415,7 @@ export const deletePaperInStorage = async (id) => {
     const title = state.papers?.[id]?.title;
     const answer = await memoryOp({ op: "delete", id });
     if (answer.ok && !answer.result?.missing) {
-        if (title) delete state.titleHashToIds[miniHash(title)];
+        if (title) delete state.titleHashToIds[titleKey(title)];
         await updateDuplicatedUrls(null, id, true);
         log("Successfully deleted paper", id);
     } else {
@@ -1090,7 +1091,7 @@ export const makeVenue = async (paper) => {
 export const makeTitleHashToIdList = (papers) => {
     const titleHashToIds = {};
     for (const [id, paper] of Object.entries(cleanPapers(papers))) {
-        const hashed = miniHash(paper.title);
+        const hashed = titleKey(paper.title);
         if (!titleHashToIds.hasOwnProperty(hashed)) {
             titleHashToIds[hashed] = [];
         }
