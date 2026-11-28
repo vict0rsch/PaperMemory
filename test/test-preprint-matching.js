@@ -537,7 +537,7 @@ describe("Preprint matching sources (recorded answers)", function () {
             ],
         ];
 
-        it("ignores the articles the, a, an in titles", async function () {
+        it("ignores the, and a leading a or an, in titles", async function () {
             for (const [a, b] of ARTICLE_PAIRS) {
                 expect(titleKey(a)).toBe(titleKey(b));
                 expect(titleKey(a)).not.toBe("");
@@ -550,7 +550,20 @@ describe("Preprint matching sources (recorded answers)", function () {
             expect(titleKey("A100 GPUs")).toBe("a100gpus");
             expect(titleKey("The Anthem")).toBe("anthem");
             // a title made of articles only has an empty key
-            expect(titleKey("The A An")).toBe("");
+            expect(titleKey("The")).toBe("");
+            expect(titleKey("A the")).toBe("");
+            // a / an only count as the first word
+            expect(titleKey("Vitamin A deficiency")).not.toBe(
+                titleKey("Vitamin deficiency"),
+            );
+            expect(titleKey("Hepatitis A virus")).not.toBe(titleKey("Hepatitis virus"));
+            expect(titleKey("Plan A vs Plan B")).toBe("planavsplanb");
+            expect(titleKey("A Study of X")).toBe(titleKey("Study of X"));
+            expect(titleKey("(An) Study")).toBe("study");
+            expect(titleKey("Q&A")).not.toBe(titleKey("Q"));
+            // accents fold
+            expect(titleKey("García à la carte")).toBe(titleKey("Garcia a la carte"));
+            expect(titleKey("García")).toBe("garcia");
         });
 
         it("matches titles that differ by an article, in OpenAlex and DBLP", async function () {
@@ -597,7 +610,7 @@ describe("Preprint matching sources (recorded answers)", function () {
         it("DBLP's query drops the articles server-side too", function () {
             const query = dblpQuery(ARTICLE_PAIRS[0][0]);
             expect(query).toContain(
-                'REPLACE(REPLACE(LCASE(STR(?title)), "\\\\b(the|a|an)\\\\b", " "), "[^a-z0-9]", "")',
+                'REPLACE(REPLACE(LCASE(STR(?title)), "^\\\\W*(a|an)\\\\b|\\\\bthe\\\\b", " "), "[^a-z0-9]", "")',
             );
             expect(query).toContain(
                 `= "${titleKey(ARTICLE_PAIRS[0][1])}")`.replace(/[^\x00-\x7f]/g, ""),
@@ -935,6 +948,6 @@ describe("Preprint matching sources (recorded answers)", function () {
         expect(params[0]).toContainEqual(["query.title", title]);
         expect(params[1]).toContainEqual(["query", title]);
         expect(params[2]).toContainEqual(["filter", `title.search:${title}`]);
-        expect(params[3][0][1]).toContain('"qwhat1results"');
+        expect(params[3][0][1]).toContain('"qawhat1results"');
     });
 });
