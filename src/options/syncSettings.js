@@ -203,8 +203,10 @@ const startSync = async () => {
             const merged = {
                 __dataVersion: Math.min(data.__dataVersion, localPapers.__dataVersion),
             };
+            // papers only: the Memory's internal entries (__dataVersion, a device's
+            // __syncId…) are not papers to merge
             for (const key of Object.keys(localPapers)) {
-                if (key === "__dataVersion") continue;
+                if (key.startsWith("__")) continue;
                 merged[key] = data[key]
                     ? releaseMergedProvenance(
                           mergePapers({
@@ -217,7 +219,7 @@ const startSync = async () => {
                     : localPapers[key];
             }
             for (const key of Object.keys(data)) {
-                if (key !== "__dataVersion" && !merged[key]) merged[key] = data[key];
+                if (!key.startsWith("__") && !merged[key]) merged[key] = data[key];
             }
             const written = await writeLocal(merged);
             await updateGistFile({ file, content: written, gistId });
