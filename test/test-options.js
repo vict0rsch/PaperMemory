@@ -1175,6 +1175,101 @@ describe("Options page", function () {
                 await storageSet({ syncPAT: "", syncState: false, syncTest: false });
             }
         });
+
+        it("merges two Memories that were both synced before: papers only, every internal entry skipped", async function () {
+            const A = "Arxiv-1703.10593";
+            const G = "Arxiv-1703.10594";
+            // both were synced before: each has a device's __syncId (the test Memory has one)
+            const local = structuredClone(await storageGet("papers"));
+            expect(local.__syncId).toBeTruthy();
+            const remote = structuredClone(local);
+            remote.__syncId = "Firefox-remote";
+            remote[G] = {
+                ...structuredClone(local[A]),
+                id: G,
+                title: "Only in the gist",
+            };
+            await storageSet({ papers: local, syncPAT: "ghp_test" });
+            const stub = await page.evaluateOnNewDocument((remote) => {
+                window.__uploads = [];
+                const gist = {
+                    id: "gist-test",
+                    description:
+                        "Automated PaperMemory sync Gist. Do not edit manually.",
+                    files: {
+                        "DO_NO_EDIT__PaperMemorySyncV2.json": {
+                            filename: "DO_NO_EDIT__PaperMemorySyncV2.json",
+                            raw_url: "https://example.invalid/x",
+                        },
+                    },
+                };
+                const json = (body) =>
+                    Promise.resolve(
+                        new Response(JSON.stringify(body), {
+                            status: 200,
+                            headers: { "content-type": "application/json" },
+                        }),
+                    );
+                window.fetch = (url, opts) => {
+                    if (opts?.method === "PATCH") window.__uploads.push(opts.body);
+                    return String(url) === "https://example.invalid/x"
+                        ? json(remote)
+                        : json(String(url).includes("/gists/") ? gist : [gist]);
+                };
+                HTMLAnchorElement.prototype.click = () => {};
+                const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+                chrome.runtime.sendMessage = (payload, cb) =>
+                    payload?.type === "restartGist"
+                        ? cb({ ok: true })
+                        : send(payload, cb);
+            }, remote);
+            try {
+                await openOptions("#sync");
+                await page.click("#start-gh-sync");
+                const choose = async (label) => {
+                    await page.waitForFunction(
+                        (l) =>
+                            [
+                                ...document.querySelectorAll("#o-dialog-foot button"),
+                            ].some((b) => b.textContent === l),
+                        { timeout: 5000 },
+                        label,
+                    );
+                    await page.evaluate((l) => {
+                        [...document.querySelectorAll("#o-dialog-foot button")]
+                            .find((b) => b.textContent === l)
+                            .click();
+                    }, label);
+                };
+                await choose("Start syncing");
+                await choose("Merge both");
+                await page.waitForFunction(
+                    () =>
+                        document.getElementById("sync-status-label").textContent !==
+                        "Syncing…",
+                    { timeout: 10000 },
+                );
+                expect(
+                    await page.$eval("#sync-status-label", (el) => el.textContent),
+                ).not.toBe("Sync failed");
+                const ids = (m) => Object.keys(m).filter((k) => !k.startsWith("__"));
+                const merged = await storageGet("papers");
+                expect(ids(merged).sort()).toEqual([...ids(local), G].sort());
+                expect(merged.__dataVersion).toBe(local.__dataVersion);
+                // no device's __syncId: the background's upload adds this browser's own
+                expect(merged.__syncId).toBeUndefined();
+                const uploads = await page.evaluate(() => window.__uploads);
+                expect(uploads.length).toBe(1);
+                const uploaded = JSON.parse(
+                    JSON.parse(uploads[0]).files["DO_NO_EDIT__PaperMemorySyncV2.json"]
+                        .content,
+                );
+                expect(uploaded).toEqual(merged);
+            } finally {
+                await page.removeScriptToEvaluateOnNewDocument(stub.identifier);
+                await storageSet({ syncPAT: "", syncState: false, syncTest: false });
+            }
+        });
     });
 
     describe("Memory written from two pages", function () {
