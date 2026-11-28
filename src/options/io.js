@@ -21,6 +21,7 @@ import {
     cleanPapers,
 } from "@pmu/functions.js";
 import { tryPreprintMatch } from "@pmu/preprintMatching.js";
+import { NOT_DUPLICATES, isIdPair } from "@pmu/duplicates.js";
 import { makePaper, isPaper } from "@pmu/paper.js";
 import { urlToDoi, resolveDoi } from "@pmu/urls.js";
 import { shouldSync, pushToRemote } from "@pmu/sync.js";
@@ -416,6 +417,12 @@ export const checkBackupStructure = (data) => {
             else if (v > getManifestDataVersion())
                 problems.push(
                     "This backup comes from a newer version of PaperMemory: update the extension first.",
+                );
+        } else if (key === NOT_DUPLICATES) {
+            const pairs = data[NOT_DUPLICATES];
+            if (!Array.isArray(pairs) || !pairs.every(isIdPair))
+                problems.push(
+                    `${NOT_DUPLICATES} must be a list of pairs of paper ids.`,
                 );
         } else if (key !== "__syncId") problems.push(`Unknown entry “${key}”.`);
     }

@@ -41,6 +41,11 @@
                         ><i data-i="book"></i><span>Unpublished</span
                         ><span class="pm-count" id="m-unpublished-count"></span
                     ></a>
+                    <!-- shown while two records may be one paper (duplicates.js) -->
+                    <a href="#" id="m-duplicates" hidden
+                        ><i data-i="copy"></i><span>Possible duplicates</span
+                        ><span class="pm-count" id="m-duplicates-count"></span
+                    ></a>
                     <!-- shown once an agent added a paper (fullMemory.js renderSidebar) -->
                     <a href="#" id="m-agents" hidden
                         ><i data-i="bot"></i><span>Added by an agent</span
@@ -170,6 +175,24 @@
                         ></span>
                     </div>
                     <div class="pm-sugg pm-tagpanel" id="memory-tag-panel" hidden></div>
+                </div>
+
+                <!-- 900px and wider, with the Possible duplicates filter: the pairs of records
+                     that may be one paper, Merge or Not duplicates each, Merge all
+                     (fullMemory.js) -->
+                <div class="o-card m-pubrun m-dups" id="m-dups" hidden>
+                    <div class="m-pubrun-line">
+                        <b id="m-dups-title"></b>
+                        <span class="pm-spacer"></span>
+                        <button
+                            type="button"
+                            class="pm-btn pm-btn-sm"
+                            id="m-dups-merge-all"
+                        >
+                            Merge all
+                        </button>
+                    </div>
+                    <div class="m-pubrun-list" id="m-dups-list"></div>
                 </div>
 
                 <!-- 900px and wider, with the Unpublished filter: Find published versions of

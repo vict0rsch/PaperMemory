@@ -23,6 +23,12 @@ import { log, warn, logError } from "@pmu/functions.js";
 // data.js / paper.js is only used at run time
 import { migrateData, backupData, refreshPapersState } from "@pmu/data.js";
 import { mergePapers } from "@pmu/paper.js";
+import {
+    NOT_DUPLICATES,
+    isIdPair,
+    notDuplicatePairs,
+    prunedNotDuplicates,
+} from "@pmu/duplicates.js";
 
 let inBackground = false; // set by serveMemoryOps() in the background
 let queue = Promise.resolve();
@@ -332,6 +338,33 @@ const apply = async (memory, op, ctx) => {
             const paper = papers[op.id];
             delete papers[op.id];
             return done({ deleted: paper });
+        }
+        case "mergeRecords": {
+            // Merge (fullMemory's Possible duplicates): two stored records of one paper become
+            // the one kept, with the user's data of both (reconcileRecords); the other goes
+            const { keepId, otherId } = op;
+            const stored = (id) => isPaperId(id) && papers.hasOwnProperty(id);
+            if (keepId === otherId || !stored(keepId) || !stored(otherId))
+                return keep({ missing: true });
+            const other = papers[otherId];
+            papers[keepId] = reconcileRecords(papers[keepId], other);
+            delete papers[otherId];
+            return done({ paper: papers[keepId], deleted: other });
+        }
+        case "notDuplicates": {
+            // Not duplicates (fullMemory's Possible duplicates): the pair is not proposed
+            // again (duplicates.js); the pairs whose papers were merged or deleted since go
+            const ids = isIdPair(op.ids) ? [...op.ids].sort() : [];
+            if (
+                !ids.length ||
+                !ids.every((id) => isPaperId(id) && papers.hasOwnProperty(id))
+            )
+                return keep({ missing: true });
+            papers[NOT_DUPLICATES] = prunedNotDuplicates(papers, [
+                ...notDuplicatePairs(papers),
+                ids,
+            ]);
+            return done({ changed: true });
         }
         case "retag": {
             const mapping = new Map(op.mapping);

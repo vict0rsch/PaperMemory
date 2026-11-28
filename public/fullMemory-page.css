@@ -49,6 +49,15 @@
     padding-left: 36px;
     font-weight: var(--pm-fw);
 }
+/* "Possible duplicates" is wider than the side bar: on two lines, its count in line */
+#m-duplicates {
+    height: auto;
+    min-height: 34px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    line-height: var(--pm-lh-tight);
+    white-space: normal;
+}
 .m-tagfilter {
     min-height: 28px;
     margin: 0 0 6px;
@@ -549,6 +558,77 @@ th[aria-sort="ascending"] .m-sort .pm-i {
 .m-pubrun-row .m-pubrun-via,
 .m-pubrun-row .m-pubrun-arrow {
     color: var(--pm-text-3);
+}
+
+/* ---------- Possible duplicates (their filter): pairs of records, the one kept first ---------- */
+.m-dups:not([hidden]) ~ .m-tablecard {
+    margin-top: var(--pm-s-3);
+}
+.m-dups .m-pubrun-list {
+    max-height: min(480px, 55vh);
+}
+.m-dup-row {
+    padding: 10px 0;
+    border-top: 1px solid var(--pm-border);
+    font-size: var(--pm-fs-sm);
+}
+.m-dup-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: var(--pm-s-2);
+    align-items: center;
+}
+.m-dup-paper {
+    min-width: 0;
+    padding: 6px 10px;
+    border: 1px solid var(--pm-border);
+    border-radius: var(--pm-r-md);
+}
+.m-dup-paper.is-kept {
+    border-color: var(--pm-link);
+    background: var(--pm-selected);
+}
+.m-dup-paper.is-kept .pm-label-caps {
+    color: var(--pm-link);
+}
+.m-dup-title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    margin: 2px 0;
+    color: var(--pm-text);
+    font-weight: var(--pm-fw-medium);
+    line-height: var(--pm-lh-tight);
+}
+.m-dup-meta {
+    overflow: hidden;
+    color: var(--pm-text-3);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.m-dup-arrow {
+    color: var(--pm-text-3);
+}
+.m-dup-line {
+    margin-top: 6px;
+}
+.m-dup-why {
+    min-width: 0;
+    color: var(--pm-text-2);
+}
+.m-dups .m-dup-swap {
+    width: 26px;
+    height: 26px;
+}
+/* ⇄: the two records are side by side */
+.m-dup-swap .pm-i {
+    transform: rotate(90deg);
+}
+/* a pair whose write is in progress (aria-disabled keeps the focus where it is) */
+.m-dup-swap[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 /* ---------- detail pane ---------- */

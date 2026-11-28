@@ -50,7 +50,7 @@ See [PaperMemoryStore](features.md#papermemorystore).
 
 ### How do I resolve duplicates?
 
-When you open a paper whose title (ignoring case and punctuation) matches one already in your Memory, PaperMemory updates that paper instead of adding a second one. If you still see two papers with the same title, please [open an issue](https://github.com/vict0rsch/PaperMemory/issues).
+When you open a paper whose title (ignoring case and punctuation) matches one already in your Memory, PaperMemory updates that paper instead of adding a second one. Papers saved twice anyway (the same title, DOI or arXiv id) are listed under _Possible duplicates_ in the full-page Memory, where you can merge them: see [Possible duplicates](features.md#possible-duplicates).
 
 ### Can I see my Memory in a full tab?
 

@@ -107,7 +107,7 @@ Every setting is listed in [Configuration](configuration.md#popup-settings).
 Open it from popup Settings with _Full Memory_. Your Memory is shown in its own tab:
 
 - A sortable table with venue, year, tags, last opened and visits.
-- A tag list on the side, and filters for favourites and for unpublished papers (no venue yet: _Find published versions_ looks them up, see [Preprint matching](features.md#preprint-matching)). Once an agent added papers (see [Agent access](agents.md#find-the-paper-in-your-memory)), a filter for them too, and one for those you have not reviewed yet.
+- A tag list on the side, and filters for favourites and for unpublished papers (no venue yet: _Find published versions_ looks them up, see [Preprint matching](features.md#preprint-matching)). When a paper may be in your Memory twice, a filter for these possible duplicates, to merge them or set them aside (see [Possible duplicates](features.md#possible-duplicates)). Once an agent added papers (see [Agent access](agents.md#find-the-paper-in-your-memory)), a filter for them too, and one for those you have not reviewed yet.
 - A detail pane for the selected paper. For a paper with no venue yet, _Find published version_ looks for its publication (see [Preprint matching](features.md#preprint-matching)). For a paper an agent added, its Agent section says which agent and why, and _Mark as reviewed_ makes it yours.
 - Actions on several papers at once: add or remove tags, favourite, mark the papers agents added reviewed, copy BibTeX, export a `.bib` file, delete.
 

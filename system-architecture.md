@@ -360,6 +360,13 @@ fuzzy de-dup mechanisms keep the library clean:
   `preprintSources` is consulted so a non-preprint match is preferred as the
   canonical record.
 
+Records that still end up twice are found afterwards: **possible duplicates**
+([`duplicates.js`](src/shared/js/utils/duplicates.js) `findDuplicates`) are the pairs of
+stored records with the same non-empty `titleKey`, DOI (without its doi.org prefix, any
+case) or arXiv id (from the id, the PDF link or an arXiv DOI), less the pairs the user set
+aside (`__notDuplicates`). The full-page Memory merges them or sets them aside (_UI
+surfaces_).
+
 ## Data Models
 
 ### The `paper` object
@@ -385,8 +392,13 @@ The single domain entity. It is a plain object validated (and defaulted) by
 
 ### Storage layout (`chrome.storage.local`)
 
-The `papers` key holds an `{ id → paper }` map plus a `__dataVersion` sentinel.
-Other top-level keys: `prefs`/menu checks, `autoTags`, `ignoreSources`,
+The `papers` key holds an `{ id → paper }` map plus a `__dataVersion` sentinel and, once
+the user set a pair of possible duplicates aside, `__notDuplicates` (`[[idA, idB], …]`, each
+pair's ids sorted; written by the queue's `notDuplicates`, which drops the pairs of papers
+gone). Being in `papers`, it goes with exports, automatic backups, a restore (checked by
+`checkBackupStructure`) and Gist sync (the first sync's Merge both keeps both sides' pairs);
+every paper iteration skips `__` keys (`cleanPapers`, `isPaperId`), agents' reads and ids
+included. Other top-level keys: `prefs`/menu checks, `autoTags`, `ignoreSources`,
 `urlHashToId`, sync state, and automatic backups (`weeklyBackups`, keyed by date, and
 `papersBackup`, keyed by `__dataVersion`, taken before a migration), which the options
 page's "Automatic backups" block lists and downloads (`src/options/io.js`). Agent access adds `agentAccess`
@@ -518,7 +530,16 @@ HuggingFace pages.
   a row. For one paper, the pane's "Find published version" (Apply). Both ask the services
   from the page (`findPublished`, `preprintMatching.js`: at most `FIND_TIMEOUT`, 30 s, per
   paper), share each paper's search and its status (kept in the page, `ui.busy` not held),
-  and write the publication fields as an `enrichment` `patch`. Views follow
+  and write the publication fields as an `enrichment` `patch`. The sidebar's Possible
+  duplicates filter (`findDuplicates`, shown while there is a pair) lists above the table
+  each pair with the record it keeps (published, else most visited, else first added; ⇄
+  keeps the other, a choice kept in the page): Merge, after a confirmation, is the
+  `mergeRecords` operation (`reconcileRecords` of the two stored records, the other
+  deleted), after which the urls that led to the record merged away lead to the one kept
+  (`urlHashToId`); Not duplicates is `notDuplicates`; Merge all downloads a copy of the
+  Memory first (`downloadMemory`; nothing is merged if that fails), then merges every pair
+  listed in one `batch`, a record merged away by an earlier pair standing for the one it
+  went into. Views follow
   `chrome.storage` changes (`onPapersChange`), held while an edit form, a dialog or a bulk
   action is in progress; no periodic reload. Sync status comes from `sync.js` as a
   `pm-sync-status` DOM event.
@@ -609,7 +630,8 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
   still a Project addition); a `visit`, the pipeline's `merge` and
   `patch` (marked `enrichment`, as are the full-page Memory's Accept and Apply of a
   published version), the agent's own operations and `retag` keep it as it is. Two stored records of one
-  paper merged into one (`reconcileRecords`) are released, without `projectHash`: one may be
+  paper merged into one (`reconcileRecords`: the pipeline's `merge` with `fromId`, the
+  full-page Memory's `mergeRecords`) are released, without `projectHash`: one may be
   the user's. `release`
   answers `changed: false`, and writes nothing, when there is nothing to release.
   The queue ignores `provenance` in a page's fields and papers, so no page operation sets or

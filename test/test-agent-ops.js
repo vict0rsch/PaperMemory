@@ -717,6 +717,28 @@ describe("agentOps.js", () => {
             );
         });
 
+        it("never return, count or take as an id the pairs said not to be duplicates (__notDuplicates)", () => {
+            const papers = {
+                ...makePapers(),
+                __notDuplicates: [["Arxiv-2101.00001", "Arxiv-2101.00002"]],
+            };
+            const all = searchPapers(papers, { query: "", limit: 50 });
+            expect(all.total).toBe(4);
+            expect(ids(all).some((id) => id.startsWith("__"))).toBe(false);
+            expect(countPapers(papers)).toBe(4);
+            expect(countPapers(papers, projectHash)).toBe(3);
+            expect(projectPapers(papers, projectHash).total).toBe(3);
+            expect(listTags(papers)).toEqual(listTags(makePapers()));
+            for (const [op, args] of [
+                ["get_paper", {}],
+                ["add_tags", { tags: ["x"] }],
+                ["delete_paper", {}],
+            ])
+                expect(
+                    validateArgs(op, { id: "__notDuplicates", ...args }, papers)?.code,
+                ).toBe("not-found");
+        });
+
         it("search matches every word, most recently opened first, paginated", () => {
             const papers = makePapers();
             expect(ids(searchPapers(papers, { query: "Attention" }))).toEqual([
