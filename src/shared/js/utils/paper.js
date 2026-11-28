@@ -5,7 +5,6 @@ import {
     warn,
     logError,
     eventId,
-    miniHash,
     cleanStr,
     sendMessageToBackground,
     getStoredFiles,
@@ -33,7 +32,7 @@ import {
     sanitizeBibtexObject,
 } from "@pmu/bibtexParser.js";
 import { pushToRemote } from "@pmu/sync.js";
-import { tryPreprintMatch } from "@pmu/preprintMatching.js";
+import { tryPreprintMatch, titleKey } from "@pmu/preprintMatching.js";
 import {
     getSource,
     knownPaperPages,
@@ -69,7 +68,7 @@ export const isPaper = async (url, noStored = false) => {
 };
 
 export const findFuzzyPaperMatch = (hashes, paper) => {
-    const paperHash = miniHash(paper.title);
+    const paperHash = titleKey(paper.title);
     if (hashes.hasOwnProperty(paperHash)) {
         const matches = hashes[paperHash];
         const nonPreprint = matches.find(
@@ -670,7 +669,7 @@ export const makeMdLink = (paper, prefs = {}) => {
  */
 export const addPaperToTitleHashToId = (paper) => {
     const id = paper.id;
-    const hashedTitle = miniHash(paper.title);
+    const hashedTitle = titleKey(paper.title);
     if (!state.titleHashToIds.hasOwnProperty(hashedTitle)) {
         state.titleHashToIds[hashedTitle] = [];
     }

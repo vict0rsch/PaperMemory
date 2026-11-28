@@ -64,7 +64,7 @@ export const state = {
     sortKey: "",
     sortReversed: false, // Memory sort direction: oldest first (or Z to A, fewest first)
     timerIdMap: new WeakMap(), // memory title tooltips
-    titleHashToIds: {}, // (miniHash(title) -> [ids])
+    titleHashToIds: {}, // (titleKey(title) -> [ids])
     titleFunction: null, // function(paper) => string
     urlHashToId: {}, // (miniHash(url) => id)
 };

@@ -184,6 +184,28 @@ const afterArxivLimits = () => {
 describe("paper.js", () => {
     var allUrls = readJSON("./test/data/urls.json");
 
+    describe("#findFuzzyPaperMatch ignores the articles the, a, an", () => {
+        it("finds a stored 'The X' preprint for a published 'X'", () => {
+            const papers = {
+                "Arxiv-2410.12771": {
+                    id: "Arxiv-2410.12771",
+                    title: "The Open Materials 2024 (OMat24) Dataset",
+                },
+                "Arxiv-1": { id: "Arxiv-1", title: "Learning to Rank" },
+            };
+            const hashes = PMUtils.data.makeTitleHashToIdList(papers);
+            const find = (title) =>
+                PMUtils.paper.findFuzzyPaperMatch(hashes, { title });
+            expect(find("Open Materials 2024 (OMat24) dataset")).toEqual(
+                "Arxiv-2410.12771",
+            );
+            expect(find("An Open Materials 2024 (OMat24) Dataset")).toEqual(
+                "Arxiv-2410.12771",
+            );
+            expect(find("Learning for Rank")).toBeNull();
+        });
+    });
+
     describe("#paperToAbs", () => {
         for (const [i, [source, urls]] of Object.entries(allUrls).entries()) {
             it(source, async function () {

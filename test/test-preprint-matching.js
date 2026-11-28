@@ -15,6 +15,7 @@ const {
     trySemanticScholar,
     tryOpenAlex,
     titleKey,
+    dblpQuery,
     dblpVenueName,
     publishedBibtex,
     validDoi,
@@ -517,6 +518,93 @@ describe("Preprint matching sources (recorded answers)", function () {
     });
 
     describe("Titles and BibTeX", function () {
+        const ARTICLE_PAIRS = [
+            [
+                "Open Materials 2024 (OMat24) Inorganic Materials Dataset and Models",
+                "The Open Materials 2024 (OMat24) inorganic materials dataset and models",
+            ],
+            [
+                "The Open Catalyst 2020 (OC20) Dataset and Community Challenges",
+                "Open Catalyst 2020 (OC20) Dataset and Community Challenges",
+            ],
+            [
+                "An Artificial Intelligence (AI) workflow for catalyst design and  optimization",
+                "Artificial Intelligence (AI) Workflow for Catalyst Design and Optimization",
+            ],
+            [
+                "High-throughput determination of Hubbard U and Hund J values for  transition metal oxides via linear response formalism",
+                "High-throughput determination of Hubbard $U$ and Hund $J$ values for transition metal oxides via the linear response formalism",
+            ],
+        ];
+
+        it("ignores the articles the, a, an in titles", async function () {
+            for (const [a, b] of ARTICLE_PAIRS) {
+                expect(titleKey(a)).toBe(titleKey(b));
+                expect(titleKey(a)).not.toBe("");
+            }
+            // other words and tokens containing an article are kept
+            expect(titleKey("Learning to Rank")).not.toBe(
+                titleKey("Learning for Rank"),
+            );
+            expect(titleKey("AI")).toBe("ai");
+            expect(titleKey("A100 GPUs")).toBe("a100gpus");
+            expect(titleKey("The Anthem")).toBe("anthem");
+            // a title made of articles only has an empty key
+            expect(titleKey("The A An")).toBe("");
+        });
+
+        it("matches titles that differ by an article, in OpenAlex and DBLP", async function () {
+            for (const [a, b] of ARTICLE_PAIRS) {
+                stubFetch((url) =>
+                    url.includes("openalex")
+                        ? {
+                              status: 200,
+                              body: {
+                                  results: [
+                                      openAlexWork({
+                                          title: b,
+                                          year: 2021,
+                                          source: "Nature",
+                                      }),
+                                  ],
+                              },
+                          }
+                        : url.includes("sparql")
+                          ? sparql(
+                                dblpRecord({ title: b, venue: "Nature", year: "2021" }),
+                            )
+                          : undefined,
+                );
+                expect((await tryOpenAlex(preprint(a, "2021"))).venue).toBe("Nature");
+                expect((await tryDBLP(preprint(a, "2021"))).venue).toBe("Nature");
+            }
+        });
+
+        it("matches nothing from a title made of articles", async function () {
+            stubFetch(() => ({
+                status: 200,
+                body: {
+                    results: [
+                        openAlexWork({ title: "A", year: 2021, source: "Nature" }),
+                    ],
+                },
+            }));
+            expect(
+                (await tryOpenAlex(preprint("The A", "2021"))).venue,
+            ).toBeUndefined();
+        });
+
+        it("DBLP's query drops the articles server-side too", function () {
+            const query = dblpQuery(ARTICLE_PAIRS[0][0]);
+            expect(query).toContain(
+                'REPLACE(REPLACE(LCASE(STR(?title)), "\\\\b(the|a|an)\\\\b", " "), "[^a-z0-9]", "")',
+            );
+            expect(query).toContain(
+                `= "${titleKey(ARTICLE_PAIRS[0][1])}")`.replace(/[^\x00-\x7f]/g, ""),
+            );
+            expect(query).toContain('ql:contains-word "materials inorganic dataset"');
+        });
+
         it("compares titles across scripts and accents, never on an empty key", async function () {
             expect(titleKey("Gödel, Escher: Bach!")).toBe(
                 titleKey("godel escher bach"),
@@ -847,6 +935,6 @@ describe("Preprint matching sources (recorded answers)", function () {
         expect(params[0]).toContainEqual(["query.title", title]);
         expect(params[1]).toContainEqual(["query", title]);
         expect(params[2]).toContainEqual(["filter", `title.search:${title}`]);
-        expect(params[3][0][1]).toContain('"qawhat1results"');
+        expect(params[3][0][1]).toContain('"qwhat1results"');
     });
 });
