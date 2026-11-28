@@ -203,6 +203,11 @@ describe("paper.js", () => {
                 "Arxiv-2410.12771",
             );
             expect(find("Learning for Rank")).toBeNull();
+            // an empty key never matches
+            expect(find("The")).toBeNull();
+            expect(
+                PMUtils.data.makeTitleHashToIdList({ x: { id: "x", title: "?!" } }),
+            ).toEqual({});
         });
     });
 

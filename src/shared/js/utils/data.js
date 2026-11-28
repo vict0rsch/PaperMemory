@@ -1092,6 +1092,7 @@ export const makeTitleHashToIdList = (papers) => {
     const titleHashToIds = {};
     for (const [id, paper] of Object.entries(cleanPapers(papers))) {
         const hashed = titleKey(paper.title);
+        if (!hashed) continue;
         if (!titleHashToIds.hasOwnProperty(hashed)) {
             titleHashToIds[hashed] = [];
         }

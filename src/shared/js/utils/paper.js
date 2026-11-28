@@ -69,6 +69,7 @@ export const isPaper = async (url, noStored = false) => {
 
 export const findFuzzyPaperMatch = (hashes, paper) => {
     const paperHash = titleKey(paper.title);
+    if (!paperHash) return null;
     if (hashes.hasOwnProperty(paperHash)) {
         const matches = hashes[paperHash];
         const nonPreprint = matches.find(
@@ -670,6 +671,7 @@ export const makeMdLink = (paper, prefs = {}) => {
 export const addPaperToTitleHashToId = (paper) => {
     const id = paper.id;
     const hashedTitle = titleKey(paper.title);
+    if (!hashedTitle) return;
     if (!state.titleHashToIds.hasOwnProperty(hashedTitle)) {
         state.titleHashToIds[hashedTitle] = [];
     }

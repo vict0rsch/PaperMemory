@@ -20,21 +20,21 @@ import { semanticScholarVenue, abbreviateVenue } from "@pmu/venues.js";
 // -----  PREPRINT MATCHING  -----
 // -------------------------------
 
-const ARTICLES = ["the", "a", "an"];
-
 /**
- * A title compared loosely: lowercase letters (any script, accents dropped by NFKD) and
- * digits only, without the articles "the", "a" and "an" (whole words only: "AI" and
- * "A100" are kept)
+ * A title compared loosely: lowercase letters (any script, accents folded: NFKD without
+ * combining marks) and digits only, without the article "the" anywhere and "a" / "an" as
+ * the first word ("Vitamin A deficiency", "Plan A" keep theirs; "AI" and "A100" are whole
+ * other words)
  */
 export const titleKey = (title) =>
     (
         String(title ?? "")
             .normalize("NFKD")
+            .replace(/\p{M}/gu, "")
             .toLowerCase()
             .match(/[\p{L}\p{N}]+/gu) ?? []
     )
-        .filter((w) => !ARTICLES.includes(w))
+        .filter((w, i) => w !== "the" && !(i === 0 && (w === "a" || w === "an")))
         .join("");
 
 /** Same title, never for empty keys (a title made of punctuation only matches nothing) */
@@ -276,12 +276,13 @@ const DBLP_SPARQL = "https://sparql.dblp.org/sparql";
  */
 /**
  * The SPARQL filter's key (ASCII letters and digits, articles dropped like titleKey does);
+ * accents are not folded: they are dropped here and by the server's [^a-z0-9], and
  * titleKey checks the hits after
  */
 const asciiKey = (title) =>
     title
         .toLowerCase()
-        .replace(/\b(the|a|an)\b/g, " ")
+        .replace(/^\W*(a|an)\b|\bthe\b/g, " ")
         .replace(/[^a-z0-9]/g, "");
 
 /** DBLP's volume / track qualifiers, not part of the venue: "NAACL-HLT (1)", "ICLR (Poster)" */
@@ -311,7 +312,7 @@ SELECT ?p ?title ?venue ?year ?type ?doi WHERE {
   ?text ql:contains-entity ?title . ?text ql:contains-word "${words}" .
   ?p dblp:title ?title . ?p dblp:yearOfPublication ?year .
   OPTIONAL { ?p dblp:publishedIn ?venue } OPTIONAL { ?p dblp:bibtexType ?type } OPTIONAL { ?p dblp:doi ?doi }
-  FILTER(REPLACE(REPLACE(LCASE(STR(?title)), "\\\\b(the|a|an)\\\\b", " "), "[^a-z0-9]", "") = "${asciiKey(title)}")
+  FILTER(REPLACE(REPLACE(LCASE(STR(?title)), "^\\\\W*(a|an)\\\\b|\\\\bthe\\\\b", " "), "[^a-z0-9]", "") = "${asciiKey(title)}")
 } LIMIT 20`;
 };
 
