@@ -1973,3 +1973,185 @@ describe("fetch helpers: a site's refusal throws sourceError", () => {
         expect(await PMUtils.urls.resolveDoi("10.1000/x")).toBeUndefined();
     });
 });
+
+describe("duplicates.js (the full-page Memory's Possible duplicates)", () => {
+    const record = (id, extra = {}) => ({
+        id,
+        title: `Paper ${id}`,
+        author: "Ada Lovelace",
+        source: "arxiv",
+        venue: "",
+        doi: "",
+        pdfLink: `https://example.org/${id}.pdf`,
+        count: 1,
+        addDate: "2024-01-01T00:00:00.000Z",
+        ...extra,
+    });
+    const memoryOf = (...papers) => ({
+        __dataVersion: 20000,
+        ...Object.fromEntries(papers.map((p) => [p.id, p])),
+    });
+    /** ["idA | idB", "why, why"], sorted */
+    const found = (memory) =>
+        PMUtils.duplicates
+            .findDuplicates(memory)
+            .map(({ ids, why }) => [ids.join(" | "), why.join(", ")])
+            .sort();
+
+    it("pairs the records of one title, articles, case, accents and punctuation aside, never an empty one", () => {
+        const memory = memoryOf(
+            record("Arxiv-2410.12771", {
+                title: "The Open Materials 2024 (OMat24) Dataset",
+            }),
+            record("Nature-1", {
+                title: "Open materials 2024 (OMat24): dataset",
+                source: "nature",
+            }),
+            record("Arxiv-1", { title: "Élan: a Study" }),
+            record("Arxiv-2", { title: "elan, A study" }),
+            record("Website_1", { title: "?!", source: "website" }),
+            record("Website_2", { title: "…", source: "website" }),
+            record("Arxiv-3", { title: "Vitamin A deficiency" }),
+            record("Arxiv-4", { title: "Vitamin deficiency" }),
+        );
+        expect(found(memory)).toEqual([
+            ["Arxiv-1 | Arxiv-2", "title"],
+            ["Arxiv-2410.12771 | Nature-1", "title"],
+        ]);
+    });
+
+    it("pairs the records of one DOI, whatever its prefix or case", () => {
+        const memory = memoryOf(
+            record("CVF-1", {
+                source: "cvf",
+                venue: "ICCV",
+                doi: "10.1109/ICCV.2017.244",
+            }),
+            record("Nature-1", {
+                title: "Another title",
+                source: "nature",
+                doi: "https://doi.org/10.1109/iccv.2017.244",
+            }),
+            record("Arxiv-5", {
+                title: "A third title",
+                doi: "doi:10.1109/ICCV.2017.244",
+            }),
+            record("Arxiv-6", { title: "Fourth", doi: "not a doi" }),
+            record("Arxiv-7", { title: "Fifth", doi: "not a doi" }),
+        );
+        expect(found(memory)).toEqual([
+            ["Arxiv-5 | CVF-1", "DOI"],
+            ["Arxiv-5 | Nature-1", "DOI"],
+            ["CVF-1 | Nature-1", "DOI"],
+        ]);
+    });
+
+    it("pairs the records of one arXiv id: from the id, the PDF link or an arXiv DOI, any version", () => {
+        const memory = memoryOf(
+            record("Arxiv-1703.10593", { title: "First" }),
+            record("Website_x", {
+                title: "[1703.10593] Second",
+                source: "website",
+                pdfLink: "https://arxiv.org/abs/1703.10593v2",
+            }),
+            record("Nature-1", {
+                title: "Third",
+                source: "nature",
+                doi: "10.48550/arXiv.1703.10593",
+            }),
+            record("Arxiv-hep-th_9901001", { title: "Fourth" }),
+            record("Website_y", {
+                title: "Fifth",
+                source: "website",
+                pdfLink: "https://arxiv.org/pdf/hep-th/9901001v3.pdf",
+            }),
+            record("Arxiv-1703.1059", { title: "Sixth" }),
+        );
+        expect(found(memory)).toEqual([
+            ["Arxiv-1703.10593 | Nature-1", "arXiv id"],
+            ["Arxiv-1703.10593 | Website_x", "arXiv id"],
+            ["Arxiv-hep-th_9901001 | Website_y", "arXiv id"],
+            ["Nature-1 | Website_x", "arXiv id"],
+        ]);
+    });
+
+    it("lists a pair once with every reason, without the pairs said not to be duplicates", () => {
+        const memory = memoryOf(
+            record("Arxiv-2103.00001", { title: "Same Title", doi: "10.1234/x" }),
+            record("NeurIPS-1", {
+                title: "Same title",
+                source: "neurips",
+                venue: "NeurIPS",
+                doi: "10.1234/X",
+                pdfLink: "https://arxiv.org/pdf/2103.00001.pdf",
+            }),
+            record("Arxiv-9", { title: "Other paper" }),
+            record("NeurIPS-2", { title: "Other paper", source: "neurips" }),
+        );
+        // either order; what is not a pair of ids is ignored
+        memory.__notDuplicates = [["NeurIPS-2", "Arxiv-9"], "a|b", ["x"], ["x", "x"]];
+        expect(found(memory)).toEqual([
+            ["Arxiv-2103.00001 | NeurIPS-1", "title, DOI, arXiv id"],
+        ]);
+        expect(PMUtils.duplicates.findDuplicates(memoryOf())).toEqual([]);
+    });
+
+    it("keeps by default the published record, else the most visited, else the first added", () => {
+        const kept = (a, b) =>
+            PMUtils.duplicates.findDuplicates(memoryOf(a, b))[0].keep;
+        const title = "Same title";
+        // a venue, or a Source that is not a preprint server's, whatever the visits
+        expect(
+            kept(
+                record("Arxiv-1", { title, count: 9 }),
+                record("Nature-1", { title, source: "nature" }),
+            ),
+        ).toBe("Nature-1");
+        expect(
+            kept(
+                record("Arxiv-1", { title, venue: "ICML" }),
+                record("Arxiv-2", { title, count: 5 }),
+            ),
+        ).toBe("Arxiv-1");
+        // a website is not a publication: the most visited
+        expect(
+            kept(
+                record("Arxiv-1", { title }),
+                record("Website_1", { title, source: "website", count: 3 }),
+            ),
+        ).toBe("Website_1");
+        // both published: the most visited
+        expect(
+            kept(
+                record("Nature-1", { title, source: "nature" }),
+                record("PMLR-1", { title, source: "pmlr", count: 2 }),
+            ),
+        ).toBe("PMLR-1");
+        // as many visits: the first added
+        expect(
+            kept(
+                record("Arxiv-1", { title, addDate: "2024-05-01T00:00:00.000Z" }),
+                record("Arxiv-2", { title, addDate: "2023-05-01T00:00:00.000Z" }),
+            ),
+        ).toBe("Arxiv-2");
+    });
+
+    it("keeps each pair said not to be duplicates once, sorted, while both its papers are stored", () => {
+        const { notDuplicatePairs, prunedNotDuplicates } = PMUtils.duplicates;
+        expect(
+            notDuplicatePairs({
+                __notDuplicates: [["b", "a"], ["a"], "a|b", ["a", "a"]],
+            }),
+        ).toEqual([["a", "b"]]);
+        expect(notDuplicatePairs({ __notDuplicates: "a|b" })).toEqual([]);
+        const memory = memoryOf(record("a"), record("b"));
+        expect(
+            prunedNotDuplicates(memory, [
+                ["a", "b"],
+                ["a", "b"],
+                ["a", "gone"],
+                ["__dataVersion", "a"],
+            ]),
+        ).toEqual([["a", "b"]]);
+    });
+});

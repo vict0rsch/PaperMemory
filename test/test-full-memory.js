@@ -1768,4 +1768,400 @@ describe("Test PaperMemory fullMemory page", function () {
         await page.click("#m-pubrun-close");
         expect((await runPanel()).shown).toBe(false);
     });
+
+    // Possible duplicates (their filter): pairs of records that may be one paper
+    const PUB = "CVF-ICCV-2017_zhu"; // CG's published copy: the same title
+    const PRE = "Arxiv-2206.00001"; // RSC's preprint: the same DOI
+    const WEB = "Website_arxiv-1703-10593"; // CG's abstract page as a website: its arXiv id
+    /** The test Memory with two pairs: CG (no venue) and PUB, RSC and PRE */
+    const withDuplicates = () => {
+        const data = structuredClone(testData);
+        data[CG].venue = "";
+        data[PUB] = {
+            ...structuredClone(testData[CG]),
+            id: PUB,
+            source: "cvf",
+            venue: "ICCV",
+            title: "Unpaired image-to-image translation using cycle-consistent adversarial networks",
+            pdfLink:
+                "https://openaccess.thecvf.com/content_ICCV_2017/papers/Zhu_Unpaired_Image-To-Image_Translation_ICCV_2017_paper.pdf",
+            tags: ["iccv"],
+            note: "published",
+            count: 2,
+            addDate: "2025-03-01T12:00:00.000Z",
+            lastOpenDate: "2025-08-01T12:00:00.000Z",
+        };
+        data[PRE] = {
+            ...structuredClone(testData[RSC]),
+            id: PRE,
+            source: "arxiv",
+            venue: "",
+            title: '<img src=x onerror="window.__pmXss=1">A nanowire preprint',
+            doi: "10.1039/d2dd00066k",
+            pdfLink: "https://arxiv.org/pdf/2206.00001.pdf",
+            lastOpenDate: "2025-08-03T12:00:00.000Z",
+        };
+        return data;
+    };
+    /** The panel: its title, Merge all, each pair's cards ("Keeps | title | …") and why */
+    const dupsPanel = () =>
+        page.evaluate(() => {
+            const $ = (id) => document.getElementById(id);
+            return {
+                shown: !$("m-dups").hidden,
+                title: $("m-dups-title").textContent,
+                mergeAll: !$("m-dups-merge-all").disabled,
+                pairs: [...document.querySelectorAll(".m-dup-row")].map((row) => [
+                    ...[...row.querySelectorAll(".m-dup-paper")].map((card) =>
+                        [...card.children].map((c) => c.textContent).join(" | "),
+                    ),
+                    row.querySelector(".m-dup-why").textContent,
+                ]),
+            };
+        });
+    const dupsEntry = () =>
+        page.$eval("#m-duplicates", (a) =>
+            a.hidden
+                ? null
+                : `${a.getAttribute("aria-current")} ${a.textContent.trim()}`,
+        );
+    /**
+     * Focuses then clicks a pair's button (swap, merge or dismiss), the pair by one of its
+     * ids, in one step: the views may draw the list again at any time (a dialog closed)
+     */
+    const clickPair = (id, act) =>
+        page.evaluate(
+            (id, act) => {
+                const button = [...document.querySelectorAll(".m-dup-row")]
+                    .find((row) => row.dataset.key.split("\n").includes(id))
+                    .querySelector(`[data-dup="${act}"]`);
+                button.focus();
+                button.click();
+            },
+            id,
+            act,
+        );
+    /** Memory operations sent and files downloaded (an <a download> clicked), in order */
+    const recordOpsAndDownloads = () =>
+        page.evaluate(() => {
+            window.__events = [];
+            const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+            chrome.runtime.sendMessage = (msg, cb) => {
+                if (msg?.type === "memory") window.__events.push({ op: msg.op });
+                return send(msg, cb);
+            };
+            HTMLAnchorElement.prototype.click = function () {
+                if (this.download)
+                    window.__events.push({ download: this.download, href: this.href });
+            };
+        });
+    const toastSays = (text) =>
+        page.waitForFunction(
+            (text) =>
+                document.querySelector("#popup-feedback-copied span")?.textContent ===
+                text,
+            {},
+            text,
+        );
+    /**
+     * Closes the dialog with one of its buttons ("" Cancel, "ok"), once its close event fired
+     * (a task after it closed: a dialog opened before then gets that event)
+     */
+    const closeDialog = async (value) => {
+        await page.evaluate(() => {
+            window.__dialogClosed = false;
+            document
+                .getElementById("o-dialog")
+                .addEventListener("close", () => (window.__dialogClosed = true), {
+                    once: true,
+                });
+        });
+        await page.click(`#o-dialog-foot button[value="${value}"]`);
+        await page.waitForFunction(() => window.__dialogClosed === true);
+    };
+
+    it("should list the possible duplicates (title, DOI) with the copy each keeps, filter their papers, show every text as text, and swap the copy kept", async function () {
+        await open(1440, testData);
+        expect(await dupsEntry()).toBe(null); // none: no entry
+        await page.close();
+        await open(1440, withDuplicates());
+        expect(await dupsEntry()).toBe("false Possible duplicates2");
+        expect((await dupsPanel()).shown).toBe(false);
+        await page.click("#m-duplicates");
+        expect(await dupsEntry()).toBe("true Possible duplicates2");
+        expect(await page.$eval("#m-all", (a) => a.getAttribute("aria-current"))).toBe(
+            "false",
+        );
+        expect(
+            await page.$$eval("#memory-pills .pm-chip", (chips) =>
+                chips.map((c) => c.textContent),
+            ),
+        ).toEqual(["Possible duplicates"]);
+        expect((await rowIds()).sort()).toEqual([CG, PRE, PUB, RSC].sort());
+        const panel = await dupsPanel();
+        expect(panel).toMatchObject({
+            shown: true,
+            title: "Possible duplicates · 2",
+            mergeAll: true,
+        });
+        // in the list's order (last opened first); the published copy kept
+        expect(panel.pairs[0][0]).toMatch(
+            /^Keeps \| Semi-supervised machine learning workflow .* \| .*2022 · Lu, Montz \+2 \| Added 2 Aug 2025 · 1 visit$/,
+        );
+        expect(panel.pairs[0][1]).toBe(
+            'Merged into it | <img src=x onerror="window.__pmXss=1">A nanowire preprint | arXiv 2022 · Lu, Montz +2 | Added 2 Aug 2025 · 1 visit',
+        );
+        expect(panel.pairs[0][2]).toBe(
+            "Same DOI · the tags, notes, projects and visits of both are kept",
+        );
+        expect(panel.pairs[1]).toEqual([
+            "Keeps | Unpaired image-to-image translation using cycle-consistent adversarial networks | ICCV 2017 · Zhu, Park +2 | Added 1 Mar 2025 · 2 visits",
+            "Merged into it | Unpaired Image-to-Image Translation using Cycle-Consistent Adversarial Networks | arXiv 2017 · Zhu, Park +2 | Added 2 Aug 2025 · 1 visit",
+            "Same title · the tags, notes, projects and visits of both are kept",
+        ]);
+        // a site's text is never markup
+        expect(await page.$(".m-dup-row img")).toBe(null);
+        expect(await page.evaluate(() => window.__pmXss)).toBeUndefined();
+        // ⇄: the other copy is kept, the focus stays on ⇄
+        await clickPair(CG, "swap");
+        expect((await dupsPanel()).pairs[1][0]).toMatch(
+            /^Keeps \| Unpaired Image-to-Image/,
+        );
+        expect((await dupsPanel()).pairs[1][1]).toMatch(
+            /^Merged into it \| Unpaired image/,
+        );
+        expect(
+            await page.evaluate(() => [
+                document.activeElement.dataset.dup,
+                document.activeElement.closest(".m-dup-row").dataset.key,
+            ]),
+        ).toEqual(["swap", `${CG}\n${PUB}`]);
+        await clickPair(CG, "swap");
+        expect((await dupsPanel()).pairs[1][0]).toMatch(/^Keeps \| Unpaired image/);
+        // the filter off: no panel, the entry stays while there are pairs
+        await page.click("#m-duplicates");
+        expect((await dupsPanel()).shown).toBe(false);
+        expect(await dupsEntry()).toBe("false Possible duplicates2");
+        expect((await rowIds()).length).toBe(5);
+    });
+
+    it("should merge a pair after a confirmation: the copy kept with the user's data of both, the other gone, its urls leading to the one kept", async function () {
+        const data = withDuplicates();
+        Object.assign(data[CG], {
+            tags: ["gan", "to-read"],
+            note: "preprint note",
+            count: 3,
+            provenance: AGENT,
+            projectHashes: [AGENT.projectHash],
+        });
+        await open(1440, data);
+        const hashes = await page.evaluate((cg) => {
+            const { miniHash } = PMDebug.functions;
+            const paper = PMDebug.config.state.papers[cg];
+            return {
+                visited: miniHash("https://proxy.example.org/arxiv.org/abs/1703.10593"),
+                abs: miniHash(PMDebug.paper.paperToAbs(paper)),
+                pdf: miniHash(PMDebug.paper.paperToPDF(paper)),
+            };
+        }, CG);
+        await page.evaluate(
+            (urls) =>
+                new Promise((r) => chrome.storage.local.set({ urlHashToId: urls }, r)),
+            { [hashes.visited]: CG, other: RSC },
+        );
+        await page.click("#m-duplicates");
+        const before = await stored();
+        // Cancel: nothing changes
+        await clickPair(CG, "merge");
+        await page.waitForSelector("#o-dialog[open]");
+        expect(await page.$eval("#o-dialog-title", (el) => el.textContent)).toBe(
+            "Merge these two papers?",
+        );
+        expect(
+            await page.$$eval("#o-dialog-body p", (ps) => ps.map((p) => p.textContent)),
+        ).toEqual([
+            "“Unpaired image-to-image translation using cycle-consistent adversarial networks” (ICCV 2017) stays, with the tags, notes, projects and visits of both.",
+            "“Unpaired Image-to-Image Translation using Cycle-Consistent Adversarial Networks” (arXiv 2017) is merged into it.",
+            "This can’t be undone, except by restoring a copy of your Memory from Settings → Automatic backups.",
+        ]);
+        await closeDialog("");
+        expect(await stored()).toEqual(before);
+        await clickPair(CG, "merge");
+        await page.waitForSelector("#o-dialog[open]");
+        await closeDialog("ok");
+        await toastSays("2 papers merged into one");
+        await page.waitForFunction(
+            () => document.querySelectorAll(".m-dup-row").length === 1,
+        );
+        const { papers, papersRevision } = await stored();
+        expect(papersRevision).toBe(before.papersRevision + 1);
+        expect(papers[CG]).toBe(undefined);
+        const kept = papers[PUB];
+        expect(kept.venue).toBe("ICCV");
+        expect(kept.tags).toEqual(["gan", "iccv", "to-read"]);
+        expect(kept.note).toBe("published\n\npreprint note");
+        expect(kept.count).toBe(5);
+        expect(kept.addDate).toBe("2025-03-01T12:00:00.000Z");
+        expect(kept.projectHashes).toEqual([AGENT.projectHash]);
+        // released, without the Project's hash: one of the two may be the user's
+        expect(kept.provenance.releasedAt).toBeTruthy();
+        expect(kept.provenance.clientId).toBe(undefined);
+        expect(kept.provenance.projectHash).toBe(undefined);
+        // the urls of the copy merged away lead to the one kept (urlHashToId)
+        const urls = await page.evaluate(
+            () =>
+                new Promise((r) =>
+                    chrome.storage.local.get("urlHashToId", (d) => r(d.urlHashToId)),
+                ),
+        );
+        expect(urls).toEqual({
+            [hashes.visited]: PUB,
+            [hashes.abs]: PUB,
+            [hashes.pdf]: PUB,
+            other: RSC,
+        });
+        // the papers that are no possible duplicate any more leave the list
+        expect((await rowIds()).sort()).toEqual([PRE, RSC].sort());
+        expect(await dupsEntry()).toBe("true Possible duplicates1");
+        expect((await dupsPanel()).title).toBe("Possible duplicates · 1");
+    });
+
+    it("should set a pair aside with Not duplicates, in the Memory (__notDuplicates, no paper), followed by another open page and after a reload", async function () {
+        await open(1440, withDuplicates());
+        const other = await browser.newPage();
+        try {
+            await other.setViewport({ width: 1440, height: 900 });
+            await other.goto(pmURLs.fullMemoryURL, { waitUntil: "networkidle0" });
+            await other.waitForFunction(() => window.__pmFullMemoryReady === true);
+            await other.click("#m-duplicates");
+            // this page in front (clicks and animation frames need a visible tab)
+            await page.bringToFront();
+            await page.click("#m-duplicates");
+            const before = await stored();
+            await clickPair(CG, "dismiss");
+            await page.waitForFunction(
+                () => document.querySelectorAll(".m-dup-row").length === 1,
+            );
+            const { papers, papersRevision } = await stored();
+            expect(papersRevision).toBe(before.papersRevision + 1);
+            expect(papers.__notDuplicates).toEqual([[CG, PUB]]);
+            // no paper changed
+            const { __notDuplicates, ...rest } = papers;
+            expect(rest).toEqual(before.papers);
+            // the focus goes to the pair now in its place
+            expect(
+                await page.evaluate(() => [
+                    document.activeElement.dataset.dup,
+                    document.activeElement.closest(".m-dup-row")?.dataset.key,
+                ]),
+            ).toEqual(["dismiss", `${PRE}\n${RSC}`]);
+            expect((await rowIds()).sort()).toEqual([PRE, RSC].sort());
+            expect(await dupsEntry()).toBe("true Possible duplicates1");
+            // another full Memory follows (only the pairs changed, no paper did); in the
+            // background, it has no animation frames: checked every 100 ms
+            await other.waitForFunction(
+                () => document.querySelectorAll(".m-dup-row").length === 1,
+                { polling: 100, timeout: 5000 },
+            );
+            // a reload: still set aside, and no paper (All papers counts 5)
+            await page.reload({ waitUntil: "networkidle0" });
+            await page.waitForFunction(() => window.__pmFullMemoryReady === true);
+            expect(await dupsEntry()).toBe("false Possible duplicates1");
+            expect(await page.$eval("#memory-count", (el) => el.textContent)).toBe("5");
+            expect((await rowIds()).length).toBe(5);
+        } finally {
+            await other.close();
+        }
+    });
+
+    it("should merge all the pairs listed after a warning, once a copy of the Memory is downloaded, in one queued operation; three copies end as one", async function () {
+        const data = withDuplicates();
+        data[WEB] = {
+            ...structuredClone(testData[CG]),
+            id: WEB,
+            source: "website",
+            venue: "",
+            title: "[1703.10593] Unpaired Image-to-Image Translation",
+            pdfLink: "https://arxiv.org/abs/1703.10593",
+            tags: ["web"],
+            addDate: "2025-10-01T12:00:00.000Z",
+            lastOpenDate: "2025-08-02T12:00:00.000Z",
+        };
+        await open(1440, data);
+        await page.click("#m-duplicates");
+        expect((await dupsPanel()).title).toBe("Possible duplicates · 3");
+        const before = await stored();
+        await recordOpsAndDownloads();
+        // Cancel: no download, no change
+        await page.click("#m-dups-merge-all");
+        await page.waitForSelector("#o-dialog[open]");
+        expect(await page.$eval("#o-dialog-title", (el) => el.textContent)).toBe(
+            "Merge 3 pairs?",
+        );
+        expect(
+            await page.$$eval("#o-dialog-body p", (ps) => ps.map((p) => p.textContent)),
+        ).toEqual([
+            "Each pair becomes the paper it keeps, with the tags, notes, projects and visits of both.",
+            "This can’t be undone. A copy of your Memory is downloaded first; Settings → Automatic backups also keeps weekly copies.",
+        ]);
+        expect(
+            await page.$eval('#o-dialog-foot button[value="ok"]', (b) => [
+                b.textContent,
+                b.className,
+            ]),
+        ).toEqual(["Merge 3 pairs", "pm-btn pm-btn-danger-solid"]);
+        await closeDialog("");
+        expect(await page.evaluate(() => window.__events)).toEqual([]);
+        await page.click("#m-dups-merge-all");
+        await page.waitForSelector("#o-dialog[open]");
+        await closeDialog("ok");
+        await toastSays("Merged 3 pairs");
+        const events = await page.evaluate(() => window.__events);
+        // the copy first, then one batch
+        expect(events.map((e) => (e.download ? "download" : e.op.op))).toEqual([
+            "download",
+            "batch",
+        ]);
+        expect(events[0].download).toMatch(/^PaperMemory-data-.*\.json$/);
+        const copy = await page.evaluate(
+            async (href) => JSON.parse(await (await fetch(href)).text()),
+            events[0].href,
+        );
+        expect(copy).toEqual(before.papers);
+        expect(events[1].op.ops.every((o) => o.op === "mergeRecords")).toBe(true);
+        const { papers, papersRevision } = await stored();
+        expect(papersRevision).toBe(before.papersRevision + 1);
+        for (const id of [CG, WEB, PRE]) expect(papers[id]).toBe(undefined);
+        expect(papers[PUB].tags).toEqual(["gan", "iccv", "vision", "web"]);
+        expect(papers[PUB].count).toBe(4);
+        expect(papers[RSC].doi).toBe("10.1039/D2DD00066K");
+        // none left: the entry stays while the filter is on, Merge all off
+        await page.waitForFunction(() => !document.querySelector(".m-dup-row"));
+        expect(await dupsPanel()).toMatchObject({
+            title: "Possible duplicates · 0",
+            mergeAll: false,
+        });
+        expect(await dupsEntry()).toBe("true Possible duplicates0");
+        await page.click("#m-all");
+        expect(await dupsEntry()).toBe(null);
+    });
+
+    it("should merge nothing when the copy of the Memory cannot be downloaded", async function () {
+        await open(1440, withDuplicates());
+        await page.click("#m-duplicates");
+        const before = await stored();
+        await recordOpsAndDownloads();
+        await page.evaluate(() => {
+            URL.createObjectURL = () => {
+                throw new Error("The download was blocked");
+            };
+        });
+        await page.click("#m-dups-merge-all");
+        await page.waitForSelector("#o-dialog[open]");
+        await page.click('#o-dialog-foot button[value="ok"]');
+        await toastSays("Couldn’t download a copy of your Memory: nothing merged");
+        expect(await page.evaluate(() => window.__events)).toEqual([]);
+        expect(await stored()).toEqual(before);
+        expect((await dupsPanel()).pairs.length).toBe(2);
+    });
 });

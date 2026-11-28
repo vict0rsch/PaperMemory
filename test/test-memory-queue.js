@@ -200,6 +200,148 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(merged.source).toBe("neurips");
     });
 
+    it("mergeRecords (Possible duplicates' Merge): the record kept with the user's data of both, the other deleted, its Provenance released", async () => {
+        const keep = paper("keep", {
+            source: "nature",
+            venue: "Nature",
+            tags: ["b", "shared"],
+            note: "kept note",
+            count: 2,
+            addDate: "2025-01-01T00:00:00.000Z",
+            lastOpenDate: "2025-02-01T00:00:00.000Z",
+            projectHashes: ["h1"],
+        });
+        const other = paper("other", {
+            tags: ["a", "shared"],
+            note: "other note",
+            favorite: true,
+            favoriteDate: "2024-06-01T00:00:00.000Z",
+            count: 3,
+            addDate: "2024-01-01T00:00:00.000Z",
+            lastOpenDate: "2026-01-01T00:00:00.000Z",
+            projectHashes: ["h2"],
+            provenance: {
+                clientId: "client",
+                sessionHash: "session",
+                clientName: "Claude Code",
+                addedAt: "2024-01-01T00:00:00.000Z",
+                reason: "for the survey",
+                projectLabel: "Survey",
+                projectHash: "h2",
+            },
+        });
+        chrome.store.papers = { __dataVersion: 20000, keep, other };
+        chrome.store.papersRevision = 7;
+        // from a page (the full Memory)
+        const answer = await q.runMemoryOpFromMessage({
+            op: "mergeRecords",
+            keepId: "keep",
+            otherId: "other",
+        });
+        expect(answer.ok).toBe(true);
+        expect(answer.result.paper.id).toBe("keep");
+        expect(answer.result.deleted.id).toBe("other");
+        expect(chrome.store.papersRevision).toBe(8);
+        const merged = chrome.store.papers.keep;
+        expect(chrome.store.papers.other).toBe(undefined);
+        expect(merged.venue).toBe("Nature");
+        expect(merged.source).toBe("nature");
+        expect(merged.tags).toEqual(["a", "b", "shared"]);
+        expect(merged.note).toBe("kept note\n\nother note");
+        expect(merged.favorite).toBe(true);
+        expect(merged.count).toBe(5);
+        expect(merged.addDate).toBe("2024-01-01T00:00:00.000Z");
+        expect(merged.lastOpenDate).toBe("2026-01-01T00:00:00.000Z");
+        expect(merged.projectHashes).toEqual(["h1", "h2"]);
+        // released, without the Project's hash: one of the two may be the user's
+        expect(merged.provenance.releasedAt).toBeTruthy();
+        expect(merged.provenance.clientId).toBe(undefined);
+        expect(merged.provenance.sessionHash).toBe(undefined);
+        expect(merged.provenance.projectHash).toBe(undefined);
+        expect(merged.provenance.clientName).toBe("Claude Code");
+        // one of them gone (merged or deleted meanwhile), the same record twice, an
+        // internal entry: nothing written
+        for (const [keepId, otherId] of [
+            ["keep", "other"],
+            ["keep", "keep"],
+            ["keep", "__dataVersion"],
+        ]) {
+            const again = await q.runMemoryOp({ op: "mergeRecords", keepId, otherId });
+            expect(again.result).toEqual({ missing: true });
+        }
+        expect(chrome.store.papersRevision).toBe(8);
+        expect(chrome.store.papers.__dataVersion).toBe(20000);
+    });
+
+    it("notDuplicates (Possible duplicates' Not duplicates): the pair once, sorted, in the Memory; the pairs of papers gone dropped", async () => {
+        chrome.store.papers = {
+            __dataVersion: 20000,
+            a: paper("a"),
+            b: paper("b"),
+            c: paper("c"),
+            __notDuplicates: [
+                ["a", "gone"],
+                ["b", "c"],
+            ],
+        };
+        const answer = await q.runMemoryOpFromMessage({
+            op: "notDuplicates",
+            ids: ["b", "a"],
+        });
+        expect(answer.ok).toBe(true);
+        expect(chrome.store.papers.__notDuplicates).toEqual([
+            ["b", "c"],
+            ["a", "b"],
+        ]);
+        await q.runMemoryOp({ op: "notDuplicates", ids: ["a", "b"] });
+        expect(chrome.store.papers.__notDuplicates).toEqual([
+            ["b", "c"],
+            ["a", "b"],
+        ]);
+        // a paper not stored, one paper twice, an internal entry, not a pair: nothing
+        const revision = chrome.store.papersRevision;
+        for (const ids of [["a", "gone"], ["a", "a"], ["a", "__dataVersion"], "ab"]) {
+            const refused = await q.runMemoryOp({ op: "notDuplicates", ids });
+            expect(refused.result).toEqual({ missing: true });
+        }
+        expect(chrome.store.papersRevision).toBe(revision);
+        // c merged into a, then a pair set aside: c's pair goes
+        await q.runMemoryOp({
+            op: "batch",
+            ops: [
+                { op: "mergeRecords", keepId: "a", otherId: "c" },
+                { op: "notDuplicates", ids: ["a", "b"] },
+            ],
+        });
+        expect(chrome.store.papers.__notDuplicates).toEqual([["a", "b"]]);
+    });
+
+    it("__notDuplicates is no paper: paper operations and a tag rename leave it alone", async () => {
+        const pairs = [["a", "b"]];
+        chrome.store.papers = {
+            a: paper("a", { tags: ["x"] }),
+            b: paper("b"),
+            __notDuplicates: structuredClone(pairs),
+        };
+        for (const op of [
+            { op: "patch", id: "__notDuplicates", fields: { note: "x" } },
+            { op: "visit", id: "__notDuplicates" },
+            { op: "addTags", id: "__notDuplicates", tags: ["x"] },
+            { op: "removeTags", id: "__notDuplicates", tags: ["x"] },
+            { op: "release", id: "__notDuplicates" },
+            { op: "delete", id: "__notDuplicates" },
+        ])
+            expect((await q.runMemoryOp(op)).result).toEqual({ missing: true });
+        const create = await q.runMemoryOp({
+            op: "create",
+            paper: paper("__notDuplicates"),
+        });
+        expect(create.result).toEqual({ invalid: true });
+        await q.runMemoryOp({ op: "retag", mapping: [["x", "y"]] });
+        expect(chrome.store.papers.a.tags).toEqual(["y"]);
+        expect(chrome.store.papers.__notDuplicates).toEqual(pairs);
+    });
+
     it("a replace cannot be part of a batch", async () => {
         chrome.store.papers = { a: paper("a") };
         const answer = await q.runMemoryOp({

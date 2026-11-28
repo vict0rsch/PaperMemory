@@ -134,6 +134,20 @@ Nothing changes until you accept or apply a published version: PaperMemory then 
 
 [BibMatcher](getting-started.md#bibmatcher) uses the same services to update the preprints of a `.bib` file.
 
+## Possible duplicates
+
+A paper can still end up twice in your Memory, for instance its preprint and its published version saved before PaperMemory could tell they are the same paper. In the [full-page Memory](getting-started.md#full-page-memory), the _Possible duplicates_ filter in the side bar lists the pairs of papers that have the same title (ignoring case, punctuation, accents and the articles "the", "a", "an"), the same DOI or the same arXiv id. It appears when there is at least one pair.
+
+Each pair shows both papers (title, venue or source and year, authors, when they were added, visits) and the one it keeps: the published one, else the one you visited most, else the first one added. The swap button (⇄) keeps the other one.
+
+- _Merge_ keeps that paper, with the tags, notes, projects, code links and visits of both, and removes the other one. Opening the removed paper's page later counts as a visit of the kept one.
+- _Not duplicates_ sets the pair aside for good. This is saved in your Memory, so it goes with your exports, backups and Gist sync.
+- _Merge all_ merges every pair listed, each as shown. A copy of your Memory is downloaded first; nothing is merged if it cannot be.
+
+A paper saved three times is listed as two or three pairs: _Merge all_ makes it one paper.
+
+A merge cannot be undone, except by restoring a copy of your Memory (see [Are there data backups?](faq.md#are-there-data-backups)).
+
 ## Adding any website
 
 ![The popup on a page that is not a paper](assets/add-website.png){ .popup-display }

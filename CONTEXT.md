@@ -58,6 +58,10 @@ _Avoid_: Advanced Options, Settings page
 The **Memory** shown in its own tab as a table with a detail pane and bulk actions.
 _Avoid_: fullMemory, Memory page
 
+**Possible duplicate**:
+Two papers of the **Memory** that may be one paper: the same title (case, punctuation, accents and articles aside), DOI or arXiv id. The **full-page Memory** lists them as pairs, each to merge into the paper it keeps or to set aside as _Not duplicates_, which the **Memory** keeps so the pair is not proposed again.
+_Avoid_: duplicate (it is not certain), copy, twin
+
 **PaperMemory block**:
 The compact block PaperMemory adds to arXiv paper pages, showing the paper's **Memory** status and actions.
 _Avoid_: arXiv enhancements, display
@@ -161,6 +165,7 @@ _Avoid_: delete request, trash
 - A revoked client's next call to that **Library** sends a new **Pairing request** at once (listing several connected **Libraries** only tells it); with a **Revoke record**, its agent is told that the user revoked it, and when.
 - Only a **Paired client** learns anything about what a **Library** holds, its number of papers included.
 - A **Project** is shared by every **Paired client** working in the same **Project folder** (same **Project tag**), but **Own additions** stay per client: another client in the same Project can only put a **Deletion flag**, unless the user lets that client delete the Project's **Project additions**.
+- Merging a **Possible duplicate** keeps one paper with the tags, notes, **Projects** and visits of both; like any two stored papers merged into one, its **Provenance** is released and it is no **Project addition**: one of the two may be the user's.
 
 ## Example dialogue
 

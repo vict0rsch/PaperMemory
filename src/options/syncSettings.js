@@ -18,6 +18,11 @@ import {
 import { mergePapers } from "@pmu/paper.js";
 import { releaseMergedProvenance } from "@pmu/memoryQueue.js";
 import {
+    NOT_DUPLICATES,
+    notDuplicatePairs,
+    prunedNotDuplicates,
+} from "@pmu/duplicates.js";
+import {
     shouldSync,
     getGist,
     getDataForGistFile,
@@ -221,6 +226,12 @@ const startSync = async () => {
             for (const key of Object.keys(data)) {
                 if (!key.startsWith("__") && !merged[key]) merged[key] = data[key];
             }
+            // the pairs either side said are not duplicates (duplicates.js)
+            const notDuplicates = prunedNotDuplicates(merged, [
+                ...notDuplicatePairs(localPapers),
+                ...notDuplicatePairs(data),
+            ]);
+            if (notDuplicates.length) merged[NOT_DUPLICATES] = notDuplicates;
             const written = await writeLocal(merged);
             await updateGistFile({ file, content: written, gistId });
         }

@@ -794,6 +794,36 @@ describe("Options page", function () {
             }
         });
 
+        it("keeps the pairs set aside as not duplicates in the Memory's export, not in BibTeX, and restores them", async function () {
+            const pairs = [["Arxiv-1703.10593", "JMLR-2012_bergstra12a"]];
+            await storageSet({
+                papers: { ...(await storageGet("papers")), __notDuplicates: pairs },
+            });
+            await openOptions("#data");
+            const [memory] = await downloadsOf("#download-arxivmemory");
+            expect(JSON.parse(memory.text).__notDuplicates).toEqual(pairs);
+            const [bib] = await downloadsOf("#download-bibtex-json");
+            expect(Object.keys(JSON.parse(bib.text)).sort()).toEqual(
+                Object.keys(papers)
+                    .filter((k) => !k.startsWith("__"))
+                    .sort(),
+            );
+            // that export restored: the pairs come back with the papers
+            await storageSet({ papers: structuredClone(papers) });
+            await openOptions("#data");
+            expect((await restoreWith(memory.text)).length).toBe(1);
+            await confirmDialog("replace");
+            await waitForStorage(
+                () =>
+                    new Promise((r) =>
+                        chrome.storage.local.get("papers", ({ papers }) =>
+                            r(!!papers.__notDuplicates),
+                        ),
+                    ),
+            );
+            expect((await storageGet("papers")).__notDuplicates).toEqual(pairs);
+        });
+
         const invalid = {
             "a list": () => "[]",
             "tags: 42": () => {
@@ -808,6 +838,8 @@ describe("Options page", function () {
                     '{"Arxiv-1703.10593":{"__proto__":{"polluted":true},',
                 );
             },
+            "__notDuplicates that is not a list of pairs of ids": () =>
+                JSON.stringify({ ...papers, __notDuplicates: [["Arxiv-1703.10593"]] }),
         };
         for (const [name, make] of Object.entries(invalid)) {
             it(`refuses a backup with ${name}: no download, no question, no change`, async function () {
@@ -1176,9 +1208,10 @@ describe("Options page", function () {
             }
         });
 
-        it("merges two Memories that were both synced before: papers only, every internal entry skipped", async function () {
+        it("merges two Memories that were both synced before: papers only, every internal entry skipped, the pairs set aside on either side kept", async function () {
             const A = "Arxiv-1703.10593";
             const G = "Arxiv-1703.10594";
+            const J = "JMLR-2012_bergstra12a";
             // both were synced before: each has a device's __syncId (the test Memory has one)
             const local = structuredClone(await storageGet("papers"));
             expect(local.__syncId).toBeTruthy();
@@ -1189,6 +1222,16 @@ describe("Options page", function () {
                 id: G,
                 title: "Only in the gist",
             };
+            // the pairs either side said are not duplicates: both kept, once, but those of
+            // papers in neither Memory
+            local.__notDuplicates = [
+                [A, J],
+                ["gone", A],
+            ];
+            remote.__notDuplicates = [
+                [G, A],
+                [A, J],
+            ];
             await storageSet({ papers: local, syncPAT: "ghp_test" });
             const stub = await page.evaluateOnNewDocument((remote) => {
                 window.__uploads = [];
@@ -1258,6 +1301,10 @@ describe("Options page", function () {
                 expect(merged.__dataVersion).toBe(local.__dataVersion);
                 // no device's __syncId: the background's upload adds this browser's own
                 expect(merged.__syncId).toBeUndefined();
+                expect(merged.__notDuplicates).toEqual([
+                    [A, J],
+                    [A, G],
+                ]);
                 const uploads = await page.evaluate(() => window.__uploads);
                 expect(uploads.length).toBe(1);
                 const uploaded = JSON.parse(
@@ -2892,6 +2939,44 @@ describe("Options page: changes made after the background restarted are synced",
             expect(
                 (await storageGet("papers"))["JMLR-2012_bergstra12a"].venue,
             ).not.toBe("");
+        } finally {
+            await page.setViewport(viewport);
+        }
+    });
+
+    it("a pair set aside as not duplicates in the full Memory is uploaded, and still set aside when the page opens again", async function () {
+        const A = "Arxiv-1703.10593";
+        const B = "Arxiv-1703.10594"; // a second record of A's paper (the same title)
+        const local = await storageGet("papers");
+        local[B] = { ...structuredClone(local[A]), id: B };
+        await page.evaluate(
+            (papers) => new Promise((r) => chrome.storage.local.set({ papers }, r)),
+            local,
+        );
+        gistContent = JSON.stringify({ ...local, __syncId: "Firefox-other" });
+        const viewport = page.viewport();
+        await page.setViewport({ width: 1440, height: 900 });
+        const openMemory = async () => {
+            await page.goto("about:blank");
+            await page.goto(`${base}/fullMemory.html`, { waitUntil: "networkidle0" });
+            await page.waitForFunction(() => window.__pmFullMemoryReady === true, {
+                timeout: 15000,
+            });
+        };
+        try {
+            await openMemory();
+            await stopServiceWorker();
+            await page.click("#m-duplicates");
+            await page.waitForSelector('.m-dup-row [data-dup="dismiss"]');
+            await page.click('.m-dup-row [data-dup="dismiss"]');
+            await waitForUpload(
+                (gistPapers) =>
+                    JSON.stringify(gistPapers.__notDuplicates) ===
+                    JSON.stringify([[A, B]]),
+            );
+            await openMemory();
+            expect((await storageGet("papers")).__notDuplicates).toEqual([[A, B]]);
+            expect(await page.$eval("#m-duplicates", (a) => a.hidden)).toBe(true);
         } finally {
             await page.setViewport(viewport);
         }

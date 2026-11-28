@@ -26,6 +26,7 @@ import { getSource, knownPaperPages } from "@pmu/sources/index.js";
 import { sortMemory, makeTags } from "@pmu/state.js";
 import { titleKey } from "@pmu/preprintMatching.js";
 import { memoryOp, replaceMemory } from "@pmu/memoryQueue.js";
+import { NOT_DUPLICATES } from "@pmu/duplicates.js";
 
 /**
  * Make sure the currently stored data is compatible with the potentially updated code.
@@ -371,7 +372,8 @@ export const replacePapers = (papers) => replaceMemory(papers);
 /**
  * Keeps the cached state up to date with Memory writes made by any page or context, and
  * calls `cb` with the ids of the papers that changed (added, edited or deleted) and the
- * names of the fields that changed ("+" added paper, "-" deleted paper).
+ * names of the fields that changed ("+" added paper, "-" deleted paper; "__notDuplicates"
+ * when the pairs said not to be duplicates changed, which is no paper's change).
  * @param {function(string[], Set<string>): void} cb E.g. to re-render the rows of those papers
  */
 export const onPapersChange = (cb = () => {}) => {
@@ -399,7 +401,12 @@ export const onPapersChange = (cb = () => {}) => {
             }
             if (changed) ids.push(id);
         }
-        if (!ids.length) return;
+        if (
+            JSON.stringify(next[NOT_DUPLICATES]) !==
+            JSON.stringify(prev[NOT_DUPLICATES])
+        )
+            fields.add(NOT_DUPLICATES);
+        if (!fields.size) return;
         refreshPapersState(next);
         cb(ids, fields);
     });

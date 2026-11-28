@@ -14,6 +14,7 @@ import {
     cleanPapers,
     copyTextToClipboard,
     downloadTextFile,
+    miniHash,
 } from "@pmu/functions.js";
 import { shouldSync, pushToRemote, initSyncAndState } from "@pmu/sync.js";
 import { readJournalAbbreviations, sortMemory } from "@pmu/state.js";
@@ -22,9 +23,15 @@ import {
     getDefaultKeyboardAction,
     deletePaperInStorage,
     updateDuplicatedUrls,
+    getStorage,
+    setStorage,
+    makeTitleHashToIdList,
 } from "@pmu/data.js";
 import { memoryOp } from "@pmu/memoryQueue.js";
 import { titleKey } from "@pmu/preprintMatching.js";
+import { NOT_DUPLICATES, findDuplicates } from "@pmu/duplicates.js";
+import { paperToAbs, paperToPDF } from "@pmu/paper.js";
+import { knownPaperPages } from "@pmu/sources/index.js";
 import { formatVenue } from "@pmu/venues.js";
 import { addListener } from "@pmu/miniquery.js";
 import { cleanAgentText, cleanClientName } from "@pmu/agentOps.js";
@@ -52,6 +59,7 @@ import {
     toggleAgentFilter,
     toggleFavouritesFilter,
     toggleSortMenu,
+    toggleDuplicatesFilter,
     toggleTagFilter,
     toggleTagPanel,
     toggleUnpublishedFilter,
@@ -95,6 +103,7 @@ import { setupTooltips } from "@pm/popup/js/tooltip.js";
 import { createTagField, tagCounts } from "@pm/popup/js/tagfield.js";
 import { setupTopbar } from "@pm/shared/js/topbar.js";
 import { askDialog, confirmDialog } from "@pm/options/dialog.js";
+import { downloadMemory } from "@pm/options/io.js";
 
 const TABLE = matchMedia("(min-width: 900px)"); // table, sidebar, bulk select
 const WIDE = matchMedia("(min-width: 1200px)"); // the detail pane is a column, not a drawer
@@ -1319,6 +1328,343 @@ const acceptAllProposals = async () => {
     pushToRemote();
 };
 
+// ---------------------------------
+// -----  Possible duplicates  -----
+// ---------------------------------
+
+// The Possible duplicates filter's panel: the pairs of records that may be one paper
+// (duplicates.js) with a paper in the list, each with the record it keeps (⇄ keeps the other
+// one: a choice kept here until the page closes), Merge and Not duplicates, and Merge all once
+// a copy of the Memory is downloaded. Their writes are queued operations (mergeRecords,
+// notDuplicates); the views follow them (onPapersChange).
+const keepChoices = new Map(); // pair key -> the id kept, once ⇄ was used
+const dupsSaving = new Set(); // pair keys whose write is in progress: their buttons wait
+
+const duplicatesOn = () => state.memoryFilters.some((f) => f.type === "duplicates");
+
+/**
+ * The pairs the panel lists: those with a paper in the list, in the list's order
+ * @param {object[]} [pairs] findDuplicates' pairs
+ * @returns {{key: string, keep: string, other: string, why: string[]}[]}
+ */
+const listedPairs = (pairs = findDuplicates(state.papers)) => {
+    const order = new Map(state.papersList.map((p, i) => [p.id, i]));
+    const rank = ({ ids }) => Math.min(...ids.map((id) => order.get(id) ?? Infinity));
+    return pairs
+        .filter((pair) => rank(pair) < Infinity)
+        .sort((a, b) => rank(a) - rank(b))
+        .map(({ ids, keep, why }) => {
+            const key = ids.join("\n");
+            const kept = keepChoices.get(key) ?? keep;
+            return { key, keep: kept, other: ids.find((id) => id !== kept), why };
+        });
+};
+
+/** "Nat. Comput. Sci. 2026", else where it was saved and its year: "arXiv 2024", a site's host */
+const placeOf = (paper) => {
+    const venue = formatVenue(paper).short;
+    if (venue) return venue;
+    const name =
+        paper.source === "arxiv"
+            ? "arXiv"
+            : paper.source === "website"
+              ? String(paper.pdfLink ?? "")
+                    .replace(/^https?:\/\/(www\.)?/, "")
+                    .split("/")[0]
+              : (knownPaperPages[paper.source]?.name ?? paper.source);
+    return [name, paper.year].filter(Boolean).join(" ");
+};
+
+/** "Vaswani, Shazeer +6" */
+const fewAuthors = (paper) => {
+    const authors = authorList(paper.author);
+    const names = authors
+        .slice(0, 2)
+        .map((a) => a.split(" ").pop())
+        .join(", ");
+    return authors.length > 2 ? `${names} +${authors.length - 2}` : names;
+};
+
+/** "title", "title and DOI", "title, DOI and arXiv id" */
+const andList = (words) =>
+    words.length > 1
+        ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`
+        : words.join("");
+
+/**
+ * A pair's row: the record kept and the one merged into it (title, where it is from,
+ * authors, added, visits), why they may be one paper, ⇄, Merge, Not duplicates
+ * @param {{key: string, keep: string, other: string, why: string[]}} pair
+ * @returns {HTMLElement}
+ */
+const pairRow = ({ key, keep, other, why }) => {
+    // titles, venues and authors are the sites' or agents' text: only ever set as text
+    const make = (tag, className, text = "") => {
+        const el = document.createElement(tag);
+        el.className = className;
+        el.textContent = text;
+        return el;
+    };
+    const card = (id, role) => {
+        const paper = state.papers[id];
+        const title = make("div", "m-dup-title", paper.title.replace(/\s+/g, " "));
+        title.title = title.textContent;
+        const added = paper.addDate ? `Added ${shortDate(paper.addDate)}` : "";
+        const box = make("div", `m-dup-paper${id === keep ? " is-kept" : ""}`);
+        box.append(
+            make("div", "pm-label-caps", role),
+            title,
+            make(
+                "div",
+                "m-dup-meta",
+                [placeOf(paper), fewAuthors(paper)].filter(Boolean).join(" · "),
+            ),
+            make(
+                "div",
+                "m-dup-meta",
+                [added, plural(Number(paper.count) || 0, "visit")]
+                    .filter(Boolean)
+                    .join(" · "),
+            ),
+        );
+        return box;
+    };
+    // while its write is in progress: aria-disabled, which keeps the focus where it is
+    const button = (act, label, className) => {
+        const b = make("button", className, label);
+        b.type = "button";
+        b.dataset.dup = act;
+        if (dupsSaving.has(key)) {
+            b.setAttribute("aria-disabled", "true");
+            b.classList.add("is-disabled");
+        }
+        return b;
+    };
+    const swap = button("swap", "", "pm-iconbtn m-dup-swap");
+    swap.innerHTML = icon("swap");
+    swap.setAttribute("aria-label", "Keep the other one");
+    swap.dataset.tip = "Keep the other one";
+    const arrow = make("span", "m-dup-arrow", "↔");
+    arrow.setAttribute("aria-hidden", "true");
+    const pair = make("div", "m-dup-pair");
+    pair.append(card(keep, "Keeps"), arrow, card(other, "Merged into it"));
+    const line = make("div", "m-pubrun-line m-dup-line");
+    line.append(
+        make(
+            "span",
+            "m-dup-why",
+            `Same ${andList(why)} · the tags, notes, projects and visits of both are kept`,
+        ),
+        make("span", "pm-spacer"),
+        swap,
+        button("merge", "Merge", "pm-btn pm-btn-primary pm-btn-sm"),
+        button("dismiss", "Not duplicates", "pm-btn pm-btn-ghost pm-btn-sm"),
+    );
+    const row = make("div", "m-dup-row");
+    row.dataset.key = key;
+    row.append(pair, line);
+    return row;
+};
+
+/**
+ * The panel, with the filter: how many pairs are listed, Merge all, the pairs, scrolled as
+ * they were. A button that had the focus has it again: the same one of the same pair, else
+ * of the pair now in its place (a pair merged or set aside goes), else the search field
+ * @param {object[]} [pairs] findDuplicates' pairs
+ */
+const renderDuplicates = (pairs) => {
+    const on = duplicatesOn();
+    $("m-dups").hidden = !on;
+    if (!on) return;
+    const listed = listedPairs(pairs);
+    $("m-dups-title").textContent = `Possible duplicates · ${listed.length}`;
+    $("m-dups-merge-all").disabled = !listed.length || dupsSaving.size > 0;
+    const list = $("m-dups-list");
+    const focused = list.contains(document.activeElement)
+        ? document.activeElement
+        : null;
+    const row = focused?.closest(".m-dup-row");
+    const index = row ? [...list.children].indexOf(row) : -1;
+    const top = list.scrollTop;
+    list.replaceChildren(...listed.map(pairRow));
+    list.scrollTop = top;
+    if (!focused) return;
+    const rows = [...list.children];
+    const again =
+        rows.find((r) => r.dataset.key === row?.dataset.key) ??
+        rows[Math.min(index, rows.length - 1)];
+    (
+        again?.querySelector(`[data-dup="${focused.dataset.dup}"]`) ??
+        $("memory-search")
+    ).focus({ preventScroll: true });
+};
+
+/** ⇄: the pair keeps its other record (drawn again, the focus stays on ⇄) */
+const swapKept = (key) => {
+    const pair = listedPairs().find((p) => p.key === key);
+    if (!pair) return;
+    keepChoices.set(key, pair.other);
+    renderDuplicates();
+};
+
+/**
+ * What a merge leaves to do besides the Memory, as when the pipeline replaces a preprint by
+ * its published version (paper.js): the urls of each record merged away lead to the one kept
+ * (the map read again just before, as updateDuplicatedUrls does: other pages write it too),
+ * and this page's title index follows the Memory
+ * @param {{keepId: string, other: object}[]} merged In the order of the merges
+ */
+const forgetMerged = async (merged) => {
+    const urls = (await getStorage("urlHashToId")) ?? {};
+    for (const { keepId, other } of merged) {
+        for (const [hash, id] of Object.entries(urls))
+            if (id === other.id) urls[hash] = keepId;
+        for (const url of [paperToAbs(other), paperToPDF(other)])
+            urls[miniHash(url)] = keepId;
+    }
+    state.urlHashToId = urls;
+    await setStorage("urlHashToId", urls);
+    state.titleHashToIds = makeTitleHashToIdList(state.papers);
+};
+
+/** “Title” (Nat. Comput. Sci. 2026) */
+const pairName = (paper) => `“${paper.title.replace(/\s+/g, " ")}” (${placeOf(paper)})`;
+
+/**
+ * Merge: after a confirmation, the record kept takes the other's tags, notes, Projects and
+ * visits (reconcileRecords), and the other goes. Not saved: the pair stays.
+ * @param {string} key
+ */
+const mergePair = async (key) => {
+    const pair = listedPairs().find((p) => p.key === key);
+    if (!pair) return;
+    const other = state.papers[pair.other];
+    ui.busy++;
+    try {
+        const ok = await confirmDialog({
+            title: "Merge these two papers?",
+            body: [
+                `${pairName(state.papers[pair.keep])} stays, with the tags, notes, projects and visits of both.`,
+                `${pairName(other)} is merged into it.`,
+                "This can’t be undone, except by restoring a copy of your Memory from Settings → Automatic backups.",
+            ],
+            confirm: "Merge",
+        });
+        if (!ok) return;
+        dupsSaving.add(key);
+        renderDuplicates();
+        const answer = await memoryOp({
+            op: "mergeRecords",
+            keepId: pair.keep,
+            otherId: pair.other,
+        });
+        if (!saved(answer)) return;
+        if (answer.result?.missing)
+            return showToast("Not merged: one of the two papers changed meanwhile");
+        pushToRemote();
+        await forgetMerged([{ keepId: pair.keep, other }]);
+        showToast("2 papers merged into one");
+    } finally {
+        dupsSaving.delete(key);
+        ui.busy--;
+        ui.pending.add(pair.keep);
+        ui.pending.add(pair.other);
+        flushChanges();
+    }
+};
+
+/** Not duplicates: the pair is not proposed again, wherever the Memory goes */
+const dismissPair = async (key) => {
+    const pair = listedPairs().find((p) => p.key === key);
+    if (!pair) return;
+    dupsSaving.add(key);
+    renderDuplicates();
+    try {
+        const answer = await memoryOp({
+            op: "notDuplicates",
+            ids: [pair.keep, pair.other],
+        });
+        if (saved(answer) && !answer.result?.missing) pushToRemote();
+    } finally {
+        dupsSaving.delete(key);
+        renderDuplicates();
+    }
+};
+
+/** The id a record ended in, following what it was merged into */
+const mergedInto = (into, id) => {
+    while (into.has(id)) id = into.get(id);
+    return id;
+};
+
+/**
+ * Merge all: the pairs listed, each as shown (the record it keeps), after a warning and once
+ * a copy of the Memory is downloaded (not downloaded: nothing is merged), in one queued
+ * operation (batch). A record an earlier pair merged away goes on as the one it went into.
+ */
+const mergeAllPairs = async () => {
+    const pairs = listedPairs();
+    if (!pairs.length || dupsSaving.size) return;
+    const n = pairs.length;
+    ui.busy++;
+    try {
+        const ok = await confirmDialog({
+            title: `Merge ${plural(n, "pair")}?`,
+            body: [
+                "Each pair becomes the paper it keeps, with the tags, notes, projects and visits of both.",
+                "This can’t be undone. A copy of your Memory is downloaded first; Settings → Automatic backups also keeps weekly copies.",
+            ],
+            confirm: `Merge ${plural(n, "pair")}`,
+            danger: true,
+        });
+        if (!ok) return;
+        try {
+            await downloadMemory();
+        } catch (e) {
+            warn("Could not download a copy of the Memory:", e);
+            return showToast("Couldn’t download a copy of your Memory: nothing merged");
+        }
+        pairs.forEach(({ key }) => dupsSaving.add(key));
+        renderDuplicates();
+        const into = new Map(); // a record merged away -> the one it went into
+        const ops = [];
+        for (const { keep, other } of pairs) {
+            const keepId = mergedInto(into, keep);
+            const otherId = mergedInto(into, other);
+            if (keepId === otherId) continue;
+            ops.push({ op: "mergeRecords", keepId, otherId });
+            into.set(otherId, keepId);
+        }
+        const before = state.papers; // the records merged away, as they were (their urls)
+        const answer = await memoryOp({ op: "batch", ops });
+        if (!saved(answer)) return;
+        const results = answer.result?.results ?? [];
+        const merged = ops.filter((_, i) => results[i]?.paper);
+        pushToRemote();
+        await forgetMerged(
+            merged.map(({ keepId, otherId }) => ({ keepId, other: before[otherId] })),
+        );
+        // the pairs now one paper (a pair can be one through others)
+        const done = new Map(merged.map(({ keepId, otherId }) => [otherId, keepId]));
+        const k = pairs.filter(
+            ({ keep, other }) => mergedInto(done, keep) === mergedInto(done, other),
+        ).length;
+        showToast(
+            k === n
+                ? `Merged ${plural(n, "pair")}`
+                : `Merged ${k} of ${plural(n, "pair")}: the others changed meanwhile`,
+        );
+    } finally {
+        pairs.forEach(({ keep, other, key }) => {
+            dupsSaving.delete(key);
+            ui.pending.add(keep);
+            ui.pending.add(other);
+        });
+        ui.busy--;
+        flushChanges();
+    }
+};
+
 // --------------------------
 // -----  Live refresh  -----
 // --------------------------
@@ -1429,15 +1775,24 @@ const renderSidebar = () => {
     const unpublishedFilterOn = state.memoryFilters.some(
         (f) => f.type === "unpublished",
     );
+    const duplicatesFilterOn = duplicatesOn();
     $("m-all").setAttribute(
         "aria-current",
-        String(!favOn && !tagOn && !agent && !unpublishedFilterOn),
+        String(
+            !favOn && !tagOn && !agent && !unpublishedFilterOn && !duplicatesFilterOn,
+        ),
     );
     $("m-favs").setAttribute("aria-current", String(favOn));
     $("m-fav-count").textContent = state.sortedPapers.filter((p) => p.favorite).length;
     $("m-unpublished").setAttribute("aria-current", String(unpublishedFilterOn));
     $("m-unpublished-count").textContent =
         state.sortedPapers.filter(isUnpublished).length;
+    // records that may be one paper: shown while there is a pair
+    const pairs = findDuplicates(state.papers);
+    $("m-duplicates").hidden = !pairs.length && !duplicatesFilterOn;
+    $("m-duplicates").setAttribute("aria-current", String(duplicatesFilterOn));
+    $("m-duplicates-count").textContent = pairs.length;
+    renderDuplicates(pairs);
     // papers agents added: shown once there is one
     const added = state.sortedPapers.filter((p) => p.provenance);
     $("m-agents").hidden = $("m-unreviewed").hidden = !added.length && !agent;
@@ -1678,6 +2033,15 @@ const setupEvents = () => {
         dropProposal(id); // Skip
         renderRun();
     });
+    $("m-dups-merge-all").addEventListener("click", mergeAllPairs);
+    $("m-dups-list").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-dup]");
+        const key = b?.closest(".m-dup-row").dataset.key;
+        if (!b || dupsSaving.has(key)) return;
+        if (b.dataset.dup === "swap") swapKept(key);
+        else if (b.dataset.dup === "merge") mergePair(key);
+        else dismissPair(key);
+    });
     $("m-detail").addEventListener("click", (e) => {
         const b = e.target.closest("[data-act]");
         if (!b || b.closest(".pm-edit") || !ui.current) return;
@@ -1706,6 +2070,10 @@ const setupEvents = () => {
     addListener("m-unpublished", "click", (e) => {
         e.preventDefault();
         toggleUnpublishedFilter();
+    });
+    addListener("m-duplicates", "click", (e) => {
+        e.preventDefault();
+        toggleDuplicatesFilter();
     });
     addListener("m-agents", "click", (e) => {
         e.preventDefault();
@@ -1759,8 +2127,10 @@ const setupEvents = () => {
     setupInfoPanel();
     setupTooltips();
     setupEvents();
-    onPapersChange((ids) => {
+    onPapersChange((ids, fields) => {
         ids.forEach((id) => ui.pending.add(id));
+        // the pairs said not to be duplicates changed (no paper did): drawn again
+        if (fields.has(NOT_DUPLICATES)) ui.stale = true;
         flushChanges();
     });
     // fullMemory.html#unpublished (the options page's link): the Unpublished filter on
