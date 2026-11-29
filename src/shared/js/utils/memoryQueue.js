@@ -23,6 +23,7 @@ import { log, warn, logError } from "@pmu/functions.js";
 // data.js / paper.js is only used at run time
 import { migrateData, backupData, refreshPapersState } from "@pmu/data.js";
 import { mergePapers } from "@pmu/paper.js";
+import { isPreprintRecord } from "@pmu/preprintMatching.js";
 import {
     NOT_DUPLICATES,
     isIdPair,
@@ -185,20 +186,24 @@ const latest = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
 
 /**
  * Two stored records of one paper (a preprint and its published version): the published
- * record's metadata, and the user's data of both: tags (union); notes combined (the
- * published one's, a blank line, the other's; once if identical); the published code
- * link, the other's added to the note as "Code (preprint): <url>" when different;
- * favourite if either; visits summed; first added; last opened; Project memberships
- * (union). Its Provenance released, even by the pipeline's merge, and without the Project's
- * hash: one of the two records may be the user's own, so the record they make is neither an
- * agent's Own addition nor a Project addition (an agent can still flag it).
+ * record's metadata, and the user's data of both: tags (union, but the Deletion flag of the
+ * record merged away: the `to-delete` tag of agentOps.js flagForDeletion, its reason staying
+ * in the note); notes combined (the published one's, a blank line, the other's; once if
+ * identical); the published code link, the other's added to the note as "Code (preprint):
+ * <url>" when different; favourite if either; visits summed; first added; last opened;
+ * Project memberships (union). Its Provenance released, even by the pipeline's merge, and
+ * without the Project's hash: one of the two records may be the user's own, so the record
+ * they make is neither an agent's Own addition nor a Project addition (an agent can still
+ * flag it).
  * @param {object} published The record that stays (its metadata wins)
  * @param {object} other The record merged into it
  * @returns {object}
  */
 export const reconcileRecords = (published, other) => {
     const out = { ...other, ...published };
-    out.tags = [...new Set([...(published.tags ?? []), ...(other.tags ?? [])])].sort();
+    out.tags = [...new Set([...(published.tags ?? []), ...(other.tags ?? [])])]
+        .filter((t) => t !== "to-delete" || (published.tags ?? []).includes(t))
+        .sort();
     const notes = [published.note, other.note]
         .map((n) => (typeof n === "string" ? n : ""))
         .filter((n) => n.trim());
@@ -341,15 +346,30 @@ const apply = async (memory, op, ctx) => {
         }
         case "mergeRecords": {
             // Merge (fullMemory's Possible duplicates): two stored records of one paper become
-            // the one kept, with the user's data of both (reconcileRecords); the other goes
+            // the one kept, with the user's data of both (reconcileRecords) and the other's
+            // publication fields where the one kept has none; the other goes. Not a pair the
+            // user set aside meanwhile (another page)
             const { keepId, otherId } = op;
             const stored = (id) => isPaperId(id) && papers.hasOwnProperty(id);
             if (keepId === otherId || !stored(keepId) || !stored(otherId))
                 return keep({ missing: true });
-            const other = papers[otherId];
-            papers[keepId] = reconcileRecords(papers[keepId], other);
+            if (
+                notDuplicatePairs(papers).some(
+                    ([a, b]) => [a, b].includes(keepId) && [a, b].includes(otherId),
+                )
+            )
+                return keep({ notDuplicates: true });
+            const [kept, other] = [papers[keepId], papers[otherId]];
+            const merged = reconcileRecords(kept, other);
+            const empty = (value) => !String(value ?? "").trim();
+            for (const key of ["venue", "venueFull", "doi", "bibtex", "year"]) {
+                // a preprint server's DOI is not the paper's publication
+                if (key === "doi" && isPreprintRecord({ doi: other.doi })) continue;
+                if (empty(kept[key]) && !empty(other[key])) merged[key] = other[key];
+            }
+            papers[keepId] = merged;
             delete papers[otherId];
-            return done({ paper: papers[keepId], deleted: other });
+            return done({ paper: merged, deleted: other });
         }
         case "notDuplicates": {
             // Not duplicates (fullMemory's Possible duplicates): the pair is not proposed

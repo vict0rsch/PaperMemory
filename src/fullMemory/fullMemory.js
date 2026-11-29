@@ -103,7 +103,7 @@ import { setupTooltips } from "@pm/popup/js/tooltip.js";
 import { createTagField, tagCounts } from "@pm/popup/js/tagfield.js";
 import { setupTopbar } from "@pm/shared/js/topbar.js";
 import { askDialog, confirmDialog } from "@pm/options/dialog.js";
-import { downloadMemory } from "@pm/options/io.js";
+import { downloadMemory, saveMemory } from "@pm/options/io.js";
 
 const TABLE = matchMedia("(min-width: 900px)"); // table, sidebar, bulk select
 const WIDE = matchMedia("(min-width: 1200px)"); // the detail pane is a column, not a drawer
@@ -1335,24 +1335,32 @@ const acceptAllProposals = async () => {
 // The Possible duplicates filter's panel: the pairs of records that may be one paper
 // (duplicates.js) with a paper in the list, each with the record it keeps (⇄ keeps the other
 // one: a choice kept here until the page closes), Merge and Not duplicates, and Merge all once
-// a copy of the Memory is downloaded. Their writes are queued operations (mergeRecords,
-// notDuplicates); the views follow them (onPapersChange).
+// a copy of the Memory is saved. Their writes are queued operations (mergeRecords,
+// notDuplicates); the views follow them (onPapersChange). At most MAX_PAIRS pairs are drawn,
+// and Merge all merges those.
 const keepChoices = new Map(); // pair key -> the id kept, once ⇄ was used
 const dupsSaving = new Set(); // pair keys whose write is in progress: their buttons wait
+const MAX_PAIRS = 100;
+let dupsDrawn = null; // what the list shows: {memory, signature}, not drawn again if the same
 
 const duplicatesOn = () => state.memoryFilters.some((f) => f.type === "duplicates");
 
 /**
- * The pairs the panel lists: those with a paper in the list, in the list's order
+ * The pairs the panel lists: those with a paper in the list, a group's together (deepest
+ * first), the groups in the list's order
  * @param {object[]} [pairs] findDuplicates' pairs
  * @returns {{key: string, keep: string, other: string, why: string[]}[]}
  */
 const listedPairs = (pairs = findDuplicates(state.papers)) => {
     const order = new Map(state.papersList.map((p, i) => [p.id, i]));
-    const rank = ({ ids }) => Math.min(...ids.map((id) => order.get(id) ?? Infinity));
-    return pairs
-        .filter((pair) => rank(pair) < Infinity)
-        .sort((a, b) => rank(a) - rank(b))
+    const listed = pairs.filter(({ ids }) => ids.some((id) => order.has(id)));
+    const rank = new Map(); // group -> the place of its first paper in the list
+    for (const { group, ids } of listed)
+        for (const id of ids)
+            if (order.has(id))
+                rank.set(group, Math.min(rank.get(group) ?? Infinity, order.get(id)));
+    return listed
+        .sort((a, b) => rank.get(a.group) - rank.get(b.group))
         .map(({ ids, keep, why }) => {
             const key = ids.join("\n");
             const kept = keepChoices.get(key) ?? keep;
@@ -1467,18 +1475,30 @@ const pairRow = ({ key, keep, other, why }) => {
 };
 
 /**
- * The panel, with the filter: how many pairs are listed, Merge all, the pairs, scrolled as
- * they were. A button that had the focus has it again: the same one of the same pair, else
- * of the pair now in its place (a pair merged or set aside goes), else the search field
+ * The panel, with the filter: how many pairs are listed, Merge all, the pairs (at most
+ * MAX_PAIRS), scrolled as they were; drawn again only when they or the Memory changed. A
+ * button that had the focus has it again: the same one of the same pair, else, its pair gone
+ * (merged or set aside), the first one (⇄) of the pair now in its place, else the search field
  * @param {object[]} [pairs] findDuplicates' pairs
  */
 const renderDuplicates = (pairs) => {
     const on = duplicatesOn();
     $("m-dups").hidden = !on;
-    if (!on) return;
+    if (!on) {
+        dupsDrawn = null;
+        return;
+    }
     const listed = listedPairs(pairs);
+    const shown = listed.slice(0, MAX_PAIRS);
     $("m-dups-title").textContent = `Possible duplicates · ${listed.length}`;
-    $("m-dups-merge-all").disabled = !listed.length || dupsSaving.size > 0;
+    $("m-dups-shown").hidden = listed.length <= MAX_PAIRS;
+    $("m-dups-shown").textContent = `Showing ${MAX_PAIRS} of ${listed.length} pairs`;
+    $("m-dups-merge-all").disabled = !shown.length || dupsSaving.size > 0;
+    const signature = shown
+        .map(({ key, keep }) => `${key}\t${keep}\t${dupsSaving.has(key)}`)
+        .join("\n");
+    if (dupsDrawn?.memory === state.papers && dupsDrawn.signature === signature) return;
+    dupsDrawn = { memory: state.papers, signature };
     const list = $("m-dups-list");
     const focused = list.contains(document.activeElement)
         ? document.activeElement
@@ -1486,17 +1506,15 @@ const renderDuplicates = (pairs) => {
     const row = focused?.closest(".m-dup-row");
     const index = row ? [...list.children].indexOf(row) : -1;
     const top = list.scrollTop;
-    list.replaceChildren(...listed.map(pairRow));
+    list.replaceChildren(...shown.map(pairRow));
     list.scrollTop = top;
     if (!focused) return;
     const rows = [...list.children];
-    const again =
-        rows.find((r) => r.dataset.key === row?.dataset.key) ??
-        rows[Math.min(index, rows.length - 1)];
-    (
-        again?.querySelector(`[data-dup="${focused.dataset.dup}"]`) ??
-        $("memory-search")
-    ).focus({ preventScroll: true });
+    const same = rows.find((r) => r.dataset.key === row?.dataset.key);
+    const next = same
+        ? same.querySelector(`[data-dup="${focused.dataset.dup}"]`)
+        : rows[Math.min(index, rows.length - 1)]?.querySelector('[data-dup="swap"]');
+    (next ?? $("memory-search")).focus({ preventScroll: true });
 };
 
 /** ⇄: the pair keeps its other record (drawn again, the focus stays on ⇄) */
@@ -1530,9 +1548,14 @@ const forgetMerged = async (merged) => {
 /** “Title” (Nat. Comput. Sci. 2026) */
 const pairName = (paper) => `“${paper.title.replace(/\s+/g, " ")}” (${placeOf(paper)})`;
 
+/** The pair as listed now, if it still is, keeping the same record */
+const stillListed = ({ key, keep }) =>
+    listedPairs().some((p) => p.key === key && p.keep === keep);
+
 /**
  * Merge: after a confirmation, the record kept takes the other's tags, notes, Projects and
- * visits (reconcileRecords), and the other goes. Not saved: the pair stays.
+ * visits (mergeRecords), and the other goes. Not saved, or changed while the question was
+ * open (merged, set aside, another record kept): the pair stays.
  * @param {string} key
  */
 const mergePair = async (key) => {
@@ -1551,6 +1574,8 @@ const mergePair = async (key) => {
             confirm: "Merge",
         });
         if (!ok) return;
+        if (!stillListed(pair))
+            return showToast("Not merged: these papers changed meanwhile");
         dupsSaving.add(key);
         renderDuplicates();
         const answer = await memoryOp({
@@ -1559,8 +1584,9 @@ const mergePair = async (key) => {
             otherId: pair.other,
         });
         if (!saved(answer)) return;
-        if (answer.result?.missing)
-            return showToast("Not merged: one of the two papers changed meanwhile");
+        // gone or set aside meanwhile, elsewhere
+        if (!answer.result?.paper)
+            return showToast("Not merged: these papers changed meanwhile");
         pushToRemote();
         await forgetMerged([{ keepId: pair.keep, other }]);
         showToast("2 papers merged into one");
@@ -1584,7 +1610,10 @@ const dismissPair = async (key) => {
             op: "notDuplicates",
             ids: [pair.keep, pair.other],
         });
-        if (saved(answer) && !answer.result?.missing) pushToRemote();
+        if (saved(answer) && !answer.result?.missing) {
+            pushToRemote();
+            showToast("Set aside as not duplicates");
+        }
     } finally {
         dupsSaving.delete(key);
         renderDuplicates();
@@ -1598,37 +1627,56 @@ const mergedInto = (into, id) => {
 };
 
 /**
- * Merge all: the pairs listed, each as shown (the record it keeps), after a warning and once
- * a copy of the Memory is downloaded (not downloaded: nothing is merged), in one queued
- * operation (batch). A record an earlier pair merged away goes on as the one it went into.
+ * Merge all: the pairs drawn, each as shown (the record it keeps), after a warning and once a
+ * copy of the Memory is saved, in one queued operation (batch). With the downloads API, the
+ * copy is saved after the warning and nothing is merged unless the browser says it is
+ * complete; without it, the copy is downloaded first and the warning names it (as a restore
+ * does). The pairs that changed meanwhile (merged, set aside, another record kept) are left
+ * out; a record an earlier pair merged away goes on as the one it went into.
  */
 const mergeAllPairs = async () => {
-    const pairs = listedPairs();
+    const pairs = listedPairs().slice(0, MAX_PAIRS);
     if (!pairs.length || dupsSaving.size) return;
     const n = pairs.length;
+    const downloadsApi = !!globalThis.chrome?.downloads?.download;
+    const notSaved = (e) => {
+        warn("Could not save a copy of the Memory:", e);
+        showToast("Couldn’t save a copy of your Memory: nothing merged");
+    };
     ui.busy++;
     try {
+        let file = null;
+        if (!downloadsApi)
+            try {
+                file = await downloadMemory();
+            } catch (e) {
+                return notSaved(e);
+            }
         const ok = await confirmDialog({
             title: `Merge ${plural(n, "pair")}?`,
             body: [
                 "Each pair becomes the paper it keeps, with the tags, notes, projects and visits of both.",
-                "This can’t be undone. A copy of your Memory is downloaded first; Settings → Automatic backups also keeps weekly copies.",
+                file
+                    ? `This can’t be undone. A copy of your Memory was downloaded first: ${file}. Settings → Automatic backups also keeps weekly copies.`
+                    : "This can’t be undone. A copy of your Memory is saved to your downloads first, and nothing is merged unless it is. Settings → Automatic backups also keeps weekly copies.",
             ],
             confirm: `Merge ${plural(n, "pair")}`,
             danger: true,
         });
         if (!ok) return;
-        try {
-            await downloadMemory();
-        } catch (e) {
-            warn("Could not download a copy of the Memory:", e);
-            return showToast("Couldn’t download a copy of your Memory: nothing merged");
-        }
-        pairs.forEach(({ key }) => dupsSaving.add(key));
+        if (downloadsApi)
+            try {
+                await saveMemory();
+            } catch (e) {
+                return notSaved(e);
+            }
+        const now = new Map(listedPairs().map((p) => [p.key, p.keep]));
+        const still = pairs.filter((p) => now.get(p.key) === p.keep);
+        still.forEach(({ key }) => dupsSaving.add(key));
         renderDuplicates();
         const into = new Map(); // a record merged away -> the one it went into
         const ops = [];
-        for (const { keep, other } of pairs) {
+        for (const { keep, other } of still) {
             const keepId = mergedInto(into, keep);
             const otherId = mergedInto(into, other);
             if (keepId === otherId) continue;
@@ -1638,12 +1686,23 @@ const mergeAllPairs = async () => {
         const before = state.papers; // the records merged away, as they were (their urls)
         const answer = await memoryOp({ op: "batch", ops });
         if (!saved(answer)) return;
-        const results = answer.result?.results ?? [];
-        const merged = ops.filter((_, i) => results[i]?.paper);
-        pushToRemote();
-        await forgetMerged(
-            merged.map(({ keepId, otherId }) => ({ keepId, other: before[otherId] })),
+        // a replayed answer (the message sent again) has no results: the Memory tells
+        const results = answer.result?.results;
+        const merged = ops.filter((op, i) =>
+            results
+                ? results[i]?.paper
+                : !state.papers[op.otherId] &&
+                  !!state.papers[mergedInto(into, op.keepId)],
         );
+        if (merged.length) {
+            pushToRemote();
+            await forgetMerged(
+                merged.map(({ keepId, otherId }) => ({
+                    keepId,
+                    other: before[otherId],
+                })),
+            );
+        }
         // the pairs now one paper (a pair can be one through others)
         const done = new Map(merged.map(({ keepId, otherId }) => [otherId, keepId]));
         const k = pairs.filter(
@@ -2034,10 +2093,15 @@ const setupEvents = () => {
         renderRun();
     });
     $("m-dups-merge-all").addEventListener("click", mergeAllPairs);
+    // one pair per key press or click: a key held down, or a double click's second click (on
+    // the pair now in the place of the one it was for), does nothing
+    $("m-dups-list").addEventListener("keydown", (e) => {
+        if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+    });
     $("m-dups-list").addEventListener("click", (e) => {
         const b = e.target.closest("[data-dup]");
         const key = b?.closest(".m-dup-row").dataset.key;
-        if (!b || dupsSaving.has(key)) return;
+        if (!b || e.detail > 1 || dupsSaving.has(key)) return;
         if (b.dataset.dup === "swap") swapKept(key);
         else if (b.dataset.dup === "merge") mergePair(key);
         else dismissPair(key);

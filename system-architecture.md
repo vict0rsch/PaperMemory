@@ -353,7 +353,11 @@ fuzzy de-dup mechanisms keep the library clean:
   resolves without re-parsing. `addOrUpdatePaper` also records the visited URL on
   capture when it does not already resolve to the stored id (e.g. sources whose
   URLs carry no id). Keys are the full normalised URL (`miniHash` lowercases and
-  strips non-word characters; it is not a hash).
+  strips non-word characters; it is not a hash). It is this browser's only (not synced). A
+  whole-Memory replace (a restore, a Gist pull, the first sync) forgets the entries the new
+  Memory no longer matches (`forgetStaleUrls`, `data.js`: urls of papers it lacks, a stored
+  paper's own abstract or PDF url mapped to another paper, e.g. by a merge the replace
+  undid).
 - **`titleHashToIds`** — `titleKey(title) → [ids]` (article-insensitive: "the", "a", "an" ignored), used by `findFuzzyPaperMatch` to
   detect that a freshly parsed paper is the same work as an existing one under a
   different source (e.g. an arXiv preprint and its NeurIPS published version).
@@ -361,11 +365,14 @@ fuzzy de-dup mechanisms keep the library clean:
   canonical record.
 
 Records that still end up twice are found afterwards: **possible duplicates**
-([`duplicates.js`](src/shared/js/utils/duplicates.js) `findDuplicates`) are the pairs of
-stored records with the same non-empty `titleKey`, DOI (without its doi.org prefix, any
-case) or arXiv id (from the id, the PDF link or an arXiv DOI), less the pairs the user set
-aside (`__notDuplicates`). The full-page Memory merges them or sets them aside (_UI
-surfaces_).
+([`duplicates.js`](src/shared/js/utils/duplicates.js) `findDuplicates`) are the stored
+records with the same DOI (without its doi.org prefix, any case), arXiv id (from the id,
+a PDF link on arxiv.org, www. or export., or an arXiv DOI) or non-empty `titleKey` with
+years at most 3 apart when both are known, less the pairs the user set aside
+(`__notDuplicates`). Records linked this way make a group, listed as a tree of k − 1 pairs
+from the record it keeps by default (published, else preprint, else a website's page; then
+most visited, first added), deepest first; a record set aside from one of a group's records
+is left out of it. The full-page Memory merges them or sets them aside (_UI surfaces_).
 
 ## Data Models
 
@@ -396,9 +403,9 @@ The `papers` key holds an `{ id → paper }` map plus a `__dataVersion` sentinel
 the user set a pair of possible duplicates aside, `__notDuplicates` (`[[idA, idB], …]`, each
 pair's ids sorted; written by the queue's `notDuplicates`, which drops the pairs of papers
 gone). Being in `papers`, it goes with exports, automatic backups, a restore (checked by
-`checkBackupStructure`) and Gist sync (the first sync's Merge both keeps both sides' pairs);
-every paper iteration skips `__` keys (`cleanPapers`, `isPaperId`), agents' reads and ids
-included. Other top-level keys: `prefs`/menu checks, `autoTags`, `ignoreSources`,
+`checkBackupStructure`) and Gist sync (the first sync's Merge both keeps both sides' pairs),
+and a migration keeps it; every paper iteration skips `__` keys (`cleanPapers`,
+`isPaperId`), agents' reads and ids included. Other top-level keys: `prefs`/menu checks, `autoTags`, `ignoreSources`,
 `urlHashToId`, sync state, and automatic backups (`weeklyBackups`, keyed by date, and
 `papersBackup`, keyed by `__dataVersion`, taken before a migration), which the options
 page's "Automatic backups" block lists and downloads (`src/options/io.js`). Agent access adds `agentAccess`
@@ -532,14 +539,19 @@ HuggingFace pages.
   paper), share each paper's search and its status (kept in the page, `ui.busy` not held),
   and write the publication fields as an `enrichment` `patch`. The sidebar's Possible
   duplicates filter (`findDuplicates`, shown while there is a pair) lists above the table
-  each pair with the record it keeps (published, else most visited, else first added; ⇄
-  keeps the other, a choice kept in the page): Merge, after a confirmation, is the
-  `mergeRecords` operation (`reconcileRecords` of the two stored records, the other
-  deleted), after which the urls that led to the record merged away lead to the one kept
-  (`urlHashToId`); Not duplicates is `notDuplicates`; Merge all downloads a copy of the
-  Memory first (`downloadMemory`; nothing is merged if that fails), then merges every pair
-  listed in one `batch`, a record merged away by an earlier pair standing for the one it
-  went into. Views follow
+  each pair with the record it keeps (⇄ keeps the other, a choice kept in the page), at
+  most 100 drawn ("Showing 100 of N pairs"), not drawn again while neither they nor the
+  Memory changed. Merge, after a confirmation, is the `mergeRecords` operation
+  (`reconcileRecords` of the two stored records, the other's publication fields where the
+  one kept has none, the other deleted; refused for a pair in `__notDuplicates`), after
+  which the urls that led to the record merged away lead to the one kept (`urlHashToId`,
+  this browser's only). Not duplicates is `notDuplicates`. Merge all saves a copy of the
+  Memory first: through the downloads API after its warning, nothing merged unless the
+  download is `complete` (`saveMemory`, `io.js`); without that API, downloaded before the
+  warning, which names the file (`downloadMemory`). It then merges the pairs drawn in one
+  `batch`, a record merged away by an earlier pair standing for the one it went into. Merge
+  and Merge all keep only the pairs still listed with the same record kept once the
+  question (and the copy) are done. Views follow
   `chrome.storage` changes (`onPapersChange`), held while an edit form, a dialog or a bulk
   action is in progress; no periodic reload. Sync status comes from `sync.js` as a
   `pm-sync-status` DOM event.
@@ -632,7 +644,8 @@ the `downloads` API), `functions.js` (49 misc helpers incl. `miniHash`,
   published version), the agent's own operations and `retag` keep it as it is. Two stored records of one
   paper merged into one (`reconcileRecords`: the pipeline's `merge` with `fromId`, the
   full-page Memory's `mergeRecords`) are released, without `projectHash`: one may be
-  the user's. `release`
+  the user's; the record merged away's Deletion flag tag (`to-delete`) does not carry over
+  (its reason stays in the note). `release`
   answers `changed: false`, and writes nothing, when there is nothing to release.
   The queue ignores `provenance` in a page's fields and papers, so no page operation sets or
   un-releases one (a whole-Memory `replace`, a restore from a backup file or a Gist pull or

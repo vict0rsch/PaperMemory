@@ -342,6 +342,171 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(chrome.store.papers.__notDuplicates).toEqual(pairs);
     });
 
+    it("mergeRecords refuses a pair set aside meanwhile, in either order, and writes nothing", async () => {
+        chrome.store.papers = {
+            a: paper("a"),
+            b: paper("b"),
+            __notDuplicates: [["a", "b"]],
+        };
+        chrome.store.papersRevision = 4;
+        for (const [keepId, otherId] of [
+            ["a", "b"],
+            ["b", "a"],
+        ]) {
+            const answer = await q.runMemoryOpFromMessage({
+                op: "mergeRecords",
+                keepId,
+                otherId,
+            });
+            expect(answer.result).toEqual({ notDuplicates: true });
+        }
+        expect(Object.keys(chrome.store.papers).sort()).toEqual([
+            "__notDuplicates",
+            "a",
+            "b",
+        ]);
+        expect(chrome.store.papersRevision).toBe(4);
+    });
+
+    it("mergeRecords gives the record kept the other's publication fields it has none of, but a preprint server's DOI", async () => {
+        chrome.store.papers = {
+            keep: paper("keep", {
+                venue: "",
+                venueFull: "",
+                doi: "",
+                bibtex: "",
+                year: "",
+                key: "keepKey",
+            }),
+            published: paper("published", {
+                source: "nature",
+                venue: "Nat. Comput. Sci.",
+                venueFull: "Nature Computational Science",
+                doi: "10.1038/s43588-026-00001-x",
+                bibtex: "@article{pub2026,\n  title = {Title}\n}",
+                year: "2026",
+                key: "pub2026",
+            }),
+            full: paper("full", { venue: "ICML", doi: "10.5555/full", year: "2023" }),
+            preprint: paper("preprint", {
+                doi: "10.1101/2024.01.01.000001",
+                year: "2024",
+            }),
+        };
+        await q.runMemoryOp({
+            op: "mergeRecords",
+            keepId: "keep",
+            otherId: "published",
+        });
+        const kept = chrome.store.papers.keep;
+        expect([kept.venue, kept.venueFull, kept.doi, kept.year]).toEqual([
+            "Nat. Comput. Sci.",
+            "Nature Computational Science",
+            "10.1038/s43588-026-00001-x",
+            "2026",
+        ]);
+        expect(kept.bibtex).toBe("@article{pub2026,\n  title = {Title}\n}");
+        expect(kept.key).toBe("keepKey"); // not a publication field
+        expect(kept.source).toBe("arxiv");
+        // a record with its own fields keeps them; a bioRxiv DOI is not given to it
+        await q.runMemoryOp({
+            op: "mergeRecords",
+            keepId: "full",
+            otherId: "preprint",
+        });
+        const full = chrome.store.papers.full;
+        expect([full.venue, full.doi, full.year]).toEqual([
+            "ICML",
+            "10.5555/full",
+            "2023",
+        ]);
+        chrome.store.papers = {
+            k: paper("k", { doi: "" }),
+            p: paper("p", { doi: "10.1101/2024.01.01.000001" }),
+        };
+        await q.runMemoryOp({ op: "mergeRecords", keepId: "k", otherId: "p" });
+        expect(chrome.store.papers.k.doi).toBe("");
+    });
+
+    it("a merge drops the Deletion flag of the record merged away, not the note's reason, nor the kept record's own flag", async () => {
+        chrome.store.papers = {
+            kept: paper("kept", { tags: ["thesis"], note: "my notes" }),
+            flagged: paper("flagged", {
+                tags: ["review", "to-delete"],
+                note: "[to-delete] duplicate of kept",
+            }),
+            both: paper("both", { tags: ["to-delete"] }),
+            other: paper("other", { tags: ["to-delete", "x"] }),
+        };
+        await q.runMemoryOp({ op: "mergeRecords", keepId: "kept", otherId: "flagged" });
+        expect(chrome.store.papers.kept.tags).toEqual(["review", "thesis"]);
+        expect(chrome.store.papers.kept.note).toBe(
+            "my notes\n\n[to-delete] duplicate of kept",
+        );
+        await q.runMemoryOp({ op: "mergeRecords", keepId: "both", otherId: "other" });
+        expect(chrome.store.papers.both.tags).toEqual(["to-delete", "x"]);
+        // the pipeline's merge of two stored records too (reconcileRecords)
+        chrome.store.papers = {
+            pre: paper("pre", { tags: ["to-delete"] }),
+            pub: paper("pub", { source: "neurips", venue: "NeurIPS", tags: ["rl"] }),
+        };
+        await q.runMemoryOp({
+            op: "merge",
+            fromId: "pre",
+            paper: paper("pub", { source: "neurips", venue: "NeurIPS" }),
+            overwrites: ["lastOpenDate"],
+            enrichment: true,
+        });
+        expect(chrome.store.papers.pub.tags).toEqual(["rl"]);
+    });
+
+    it("a whole Memory replaced: the urls of papers it does not have, and a paper's own abstract or PDF url mapped to another paper, are forgotten", async () => {
+        const { miniHash } = PMUtils.functions;
+        const arxiv = paper("Arxiv-1703.10593", {
+            pdfLink: "https://arxiv.org/pdf/1703.10593.pdf",
+        });
+        const published = paper("published", {
+            source: "website",
+            pdfLink: "https://published.example.org/paper",
+        });
+        const abs = miniHash("https://arxiv.org/abs/1703.10593");
+        const pdf = miniHash("https://arxiv.org/pdf/1703.10593.pdf");
+        const proxy = miniHash("https://proxy.example.org/arxiv.org/abs/1703.10593");
+        // after a merge of the preprint into the published record
+        chrome.store.urlHashToId = {
+            [abs]: "published",
+            [pdf]: "published",
+            [proxy]: "published",
+            [miniHash("https://gone.example.org/")]: "deleted-since",
+        };
+        chrome.store.papers = { published };
+        const answer = await PMUtils.data.replacePapers({
+            __dataVersion: 20000,
+            "Arxiv-1703.10593": arxiv,
+            published,
+        });
+        expect(answer.ok).toBe(true);
+        expect(Object.keys(chrome.store.papers).sort()).toEqual([
+            "Arxiv-1703.10593",
+            "__dataVersion",
+            "published",
+        ]);
+        // the preprint's own urls lead to it again (its Source); other urls stay
+        expect(chrome.store.urlHashToId).toEqual({ [proxy]: "published" });
+    });
+
+    it("a migration keeps the pairs said not to be duplicates", async () => {
+        const a = paper("a", { source: "nature", venue: "Nature", year: "2024" });
+        const out = await PMUtils.data.migrateData(
+            { __dataVersion: 9999, a, __notDuplicates: [["a", "b"]] },
+            20000,
+            false,
+        );
+        expect(out.success).toBe(true);
+        expect(out.papers.__dataVersion).toBe(20000);
+        expect(out.papers.__notDuplicates).toEqual([["a", "b"]]);
+    });
+
     it("a replace cannot be part of a batch", async () => {
         chrome.store.papers = { a: paper("a") };
         const answer = await q.runMemoryOp({
