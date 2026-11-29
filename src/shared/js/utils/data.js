@@ -27,6 +27,7 @@ import { sortMemory, makeTags } from "@pmu/state.js";
 import { titleKey } from "@pmu/preprintMatching.js";
 import { memoryOp, replaceMemory } from "@pmu/memoryQueue.js";
 import { NOT_DUPLICATES } from "@pmu/duplicates.js";
+import { paperToAbs, paperToPDF } from "@pmu/paper.js";
 
 /**
  * Make sure the currently stored data is compatible with the potentially updated code.
@@ -64,6 +65,8 @@ export const migrateData = async (papers, manifestDataVersion, store = true) => 
 
         // (the backup of the stored Memory is made by the queue's migrate operation)
 
+        // the pairs said not to be duplicates (duplicates.js) are no paper: set aside
+        const notDuplicates = papers[NOT_DUPLICATES];
         Object.keys(papers).forEach((key) => {
             if (key.startsWith("__")) {
                 delete papers[key];
@@ -251,6 +254,7 @@ export const migrateData = async (papers, manifestDataVersion, store = true) => 
 
         newPapers = { ...papers };
         newPapers["__dataVersion"] = manifestDataVersion;
+        if (notDuplicates !== undefined) newPapers[NOT_DUPLICATES] = notDuplicates;
 
         // log the migration summaries, each paper at a time with indented summaries
         info("Migration summary:");
@@ -363,11 +367,50 @@ export const refreshPapersState = (papers) => {
 
 /**
  * Replaces the whole Memory (sync pull, first sync), in the background's queue (written to
- * a staging key first: see replaceMemory)
+ * a staging key first: see replaceMemory), then forgets the urls it no longer matches
  * @param {object} papers The new Memory
  * @returns {Promise<{ok: boolean, error?: string}>} The queue's answer
  */
-export const replacePapers = (papers) => replaceMemory(papers);
+export const replacePapers = async (papers) => {
+    const answer = await replaceMemory(papers);
+    if (answer.ok && !answer.result?.conflict) await forgetStaleUrls(papers);
+    return answer;
+};
+
+/**
+ * After the whole Memory was replaced (a restore, a Gist pull, the first sync): the urls
+ * mapped to a paper it does not have, and a stored paper's own abstract or PDF url mapped to
+ * another paper (e.g. by a merge the replace undid), are forgotten: their source finds them
+ * again (urlHashToId, this browser's only, read again just before as updateDuplicatedUrls
+ * does: other pages write it too)
+ * @param {object} papers The Memory written
+ */
+export const forgetStaleUrls = async (papers) => {
+    const stored = cleanPapers(papers);
+    const own = new Map(); // hash of a stored paper's abstract or PDF url -> its ids
+    for (const [id, paper] of Object.entries(stored)) {
+        let urls = [];
+        try {
+            urls = [paperToAbs(paper), paperToPDF(paper)];
+        } catch (e) {
+            warn("No abstract or PDF url for", id, e);
+        }
+        for (const hash of urls.map((url) => miniHash(url))) {
+            if (!own.has(hash)) own.set(hash, new Set());
+            own.get(hash).add(id);
+        }
+    }
+    const map = (await getStorage("urlHashToId")) ?? {};
+    const stale = Object.keys(map).filter(
+        (hash) =>
+            !stored.hasOwnProperty(map[hash]) ||
+            (own.has(hash) && !own.get(hash).has(map[hash])),
+    );
+    if (!stale.length) return;
+    for (const hash of stale) delete map[hash];
+    state.urlHashToId = map;
+    await setStorage("urlHashToId", map);
+};
 
 /**
  * Keeps the cached state up to date with Memory writes made by any page or context, and

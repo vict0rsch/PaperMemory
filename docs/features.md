@@ -136,17 +136,15 @@ Nothing changes until you accept or apply a published version: PaperMemory then 
 
 ## Possible duplicates
 
-A paper can still end up twice in your Memory, for instance its preprint and its published version saved before PaperMemory could tell they are the same paper. In the [full-page Memory](getting-started.md#full-page-memory), the _Possible duplicates_ filter in the side bar lists the pairs of papers that have the same title (ignoring case, punctuation, accents and the articles "the", "a", "an"), the same DOI or the same arXiv id. It appears when there is at least one pair.
+A paper can still end up twice in your Memory, for instance its preprint and its published version saved before PaperMemory could tell they are the same paper. In the [full-page Memory](getting-started.md#full-page-memory), the _Possible duplicates_ filter in the side bar lists the pairs of papers that have the same DOI, the same arXiv id, or the same title (ignoring case, punctuation, accents and the articles "the", "a", "an") and years at most 3 apart when both are known. It appears when there is at least one pair.
 
-Each pair shows both papers (title, venue or source and year, authors, when they were added, visits) and the one it keeps: the published one, else the one you visited most, else the first one added. The swap button (⇄) keeps the other one.
+Each pair shows both papers (title, venue or source and year, authors, when they were added, visits) and the one it keeps: the published one, else the preprint, else a website's page; then the one you visited most, else the first one added. The swap button (⇄) keeps the other one. Papers linked through one another (a preprint, its published version and a website's page of it, say) are listed as one pair fewer than there are papers, each against the paper they all go into.
 
-- _Merge_ keeps that paper, with the tags, notes, projects, code links and visits of both, and removes the other one. Opening the removed paper's page later counts as a visit of the kept one.
+- _Merge_ keeps that paper, with the tags, notes, projects, code links and visits of both, and the other's venue, DOI, BibTeX and year where it has none; then removes the other one. An agent's `to-delete` flag on the removed paper is not kept (its reason stays in the note). Opening the removed paper's page later, in this browser, counts as a visit of the kept one.
 - _Not duplicates_ sets the pair aside for good. This is saved in your Memory, so it goes with your exports, backups and Gist sync.
-- _Merge all_ merges every pair listed, each as shown. A copy of your Memory is downloaded first; nothing is merged if it cannot be.
+- _Merge all_ merges the pairs shown (at most 100 at a time), each as shown. A copy of your Memory is saved to your downloads first, and nothing is merged unless your browser saved it. A pair that changed in the meantime, for instance set aside in another window, is left as it is.
 
-A paper saved three times is listed as two or three pairs: _Merge all_ makes it one paper.
-
-A merge cannot be undone, except by restoring a copy of your Memory (see [Are there data backups?](faq.md#are-there-data-backups)).
+A merge cannot be undone, except by restoring a copy of your Memory (see [Are there data backups?](faq.md#are-there-data-backups)). Both papers are back then, and their pages lead to each of them again.
 
 ## Adding any website
 

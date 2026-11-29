@@ -2039,9 +2039,9 @@ describe("duplicates.js (the full-page Memory's Possible duplicates)", () => {
             record("Arxiv-6", { title: "Fourth", doi: "not a doi" }),
             record("Arxiv-7", { title: "Fifth", doi: "not a doi" }),
         );
+        // three records: two pairs, from the one the group keeps
         expect(found(memory)).toEqual([
             ["Arxiv-5 | CVF-1", "DOI"],
-            ["Arxiv-5 | Nature-1", "DOI"],
             ["CVF-1 | Nature-1", "DOI"],
         ]);
     });
@@ -2066,13 +2066,111 @@ describe("duplicates.js (the full-page Memory's Possible duplicates)", () => {
                 pdfLink: "https://arxiv.org/pdf/hep-th/9901001v3.pdf",
             }),
             record("Arxiv-1703.1059", { title: "Sixth" }),
+            // arXiv pages that are no paper's, and other hosts
+            record("Website_c1", {
+                title: "Seventh",
+                source: "website",
+                pdfLink: "https://arxiv.org/abs/cs.LG",
+            }),
+            record("Website_c2", {
+                title: "Eighth",
+                source: "website",
+                pdfLink: "https://arxiv.org/abs/cs.lg/",
+            }),
+            record("Website_n", {
+                title: "Ninth",
+                source: "website",
+                pdfLink: "https://notarxiv.org/abs/1703.10593",
+            }),
+            record("Website_s", {
+                title: "Tenth",
+                source: "website",
+                pdfLink: "https://scholar.example.org/?q=arxiv.org/abs/1703.10593",
+            }),
+            record("Website_e", {
+                title: "Eleventh",
+                source: "website",
+                pdfLink: "https://export.arxiv.org/abs/1703.1059?context=cs",
+            }),
         );
+        // 1703.10593: three records, the published one kept
         expect(found(memory)).toEqual([
+            ["Arxiv-1703.1059 | Website_e", "arXiv id"],
             ["Arxiv-1703.10593 | Nature-1", "arXiv id"],
-            ["Arxiv-1703.10593 | Website_x", "arXiv id"],
             ["Arxiv-hep-th_9901001 | Website_y", "arXiv id"],
             ["Nature-1 | Website_x", "arXiv id"],
         ]);
+    });
+
+    it("pairs by title only records at most 3 years apart when both years are known, by DOI whatever the years", () => {
+        const memory = memoryOf(
+            record("Acm-1", { title: "Introduction", source: "acm", year: "2010" }),
+            record("Acm-2", { title: "Introduction", source: "acm", year: "2020" }),
+            record("Acm-3", { title: "Editorial", source: "acm", year: "2010" }),
+            record("Acm-4", { title: "Editorial", source: "acm", year: "2013" }),
+            record("Acm-5", { title: "Preface", source: "acm", year: "2010" }),
+            record("Acm-6", { title: "Preface", source: "acm", year: "unknown" }),
+            record("Acm-7", {
+                title: "A paper",
+                source: "acm",
+                year: "2010",
+                doi: "10.1145/7",
+            }),
+            record("Acm-8", {
+                title: "Its sequel",
+                source: "acm",
+                year: "2020",
+                doi: "10.1145/7",
+            }),
+        );
+        expect(found(memory)).toEqual([
+            ["Acm-3 | Acm-4", "title"],
+            ["Acm-5 | Acm-6", "title"],
+            ["Acm-7 | Acm-8", "DOI"],
+        ]);
+    });
+
+    it("lists a group of k records as k - 1 pairs from the record it keeps, the deepest first, and leaves out a record set aside from one of the group's", () => {
+        const { findDuplicates } = PMUtils.duplicates;
+        // four records of one title: three pairs, each keeping the published one
+        const four = findDuplicates(
+            memoryOf(
+                record("Arxiv-1", { title: "Same title" }),
+                record("Website_1", { title: "Same title", source: "website" }),
+                record("Nature-1", { title: "Same title", source: "nature" }),
+                record("Arxiv-2", { title: "Same title", count: 4 }),
+            ),
+        );
+        expect(four.length).toBe(3);
+        expect(four.every((p) => p.keep === "Nature-1" && p.group === "Nature-1")).toBe(
+            true,
+        );
+        // linked through a record: the website's page by its arXiv id to the preprint only
+        const chain = findDuplicates(
+            memoryOf(
+                record("Nature-1", { title: "Chained paper", source: "nature" }),
+                record("Arxiv-2103.00002", { title: "Chained paper" }),
+                record("Website_w", {
+                    title: "[2103.00002] Chained",
+                    source: "website",
+                    pdfLink: "https://arxiv.org/abs/2103.00002",
+                }),
+            ),
+        );
+        expect(
+            chain.map(({ ids, keep, why }) => [ids.join(" | "), keep, why.join()]),
+        ).toEqual([
+            ["Arxiv-2103.00002 | Website_w", "Arxiv-2103.00002", "arXiv id"],
+            ["Arxiv-2103.00002 | Nature-1", "Nature-1", "title"],
+        ]);
+        // said not to be a duplicate of the record kept: out of the group
+        const aside = memoryOf(
+            record("Nature-1", { title: "Same title", source: "nature" }),
+            record("Arxiv-1", { title: "Same title" }),
+            record("Website_x", { title: "Same title", source: "website" }),
+        );
+        aside.__notDuplicates = [["Nature-1", "Website_x"]];
+        expect(found(aside)).toEqual([["Arxiv-1 | Nature-1", "title"]]);
     });
 
     it("lists a pair once with every reason, without the pairs said not to be duplicates", () => {
@@ -2096,7 +2194,7 @@ describe("duplicates.js (the full-page Memory's Possible duplicates)", () => {
         expect(PMUtils.duplicates.findDuplicates(memoryOf())).toEqual([]);
     });
 
-    it("keeps by default the published record, else the most visited, else the first added", () => {
+    it("keeps by default the published record, else the preprint, else the website's page; then the most visited, else the first added", () => {
         const kept = (a, b) =>
             PMUtils.duplicates.findDuplicates(memoryOf(a, b))[0].keep;
         const title = "Same title";
@@ -2113,13 +2211,19 @@ describe("duplicates.js (the full-page Memory's Possible duplicates)", () => {
                 record("Arxiv-2", { title, count: 5 }),
             ),
         ).toBe("Arxiv-1");
-        // a website is not a publication: the most visited
+        // a website's page last, whatever the visits
         expect(
             kept(
                 record("Arxiv-1", { title }),
                 record("Website_1", { title, source: "website", count: 3 }),
             ),
-        ).toBe("Website_1");
+        ).toBe("Arxiv-1");
+        expect(
+            kept(
+                record("Website_1", { title, source: "website" }),
+                record("Website_2", { title, source: "website", count: 3 }),
+            ),
+        ).toBe("Website_2");
         // both published: the most visited
         expect(
             kept(

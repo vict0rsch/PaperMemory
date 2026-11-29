@@ -59,7 +59,7 @@ The **Memory** shown in its own tab as a table with a detail pane and bulk actio
 _Avoid_: fullMemory, Memory page
 
 **Possible duplicate**:
-Two papers of the **Memory** that may be one paper: the same title (case, punctuation, accents and articles aside), DOI or arXiv id. The **full-page Memory** lists them as pairs, each to merge into the paper it keeps or to set aside as _Not duplicates_, which the **Memory** keeps so the pair is not proposed again.
+Two papers of the **Memory** that may be one paper: the same DOI, the same arXiv id, or the same title (case, punctuation, accents and articles aside) with years at most 3 apart when both are known. The **full-page Memory** lists them as pairs (papers linked through one another as one pair fewer than there are papers, each against the paper they all go into), each to merge into the paper it keeps or to set aside as _Not duplicates_, which the **Memory** keeps so the pair is not proposed again.
 _Avoid_: duplicate (it is not certain), copy, twin
 
 **PaperMemory block**:

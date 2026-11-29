@@ -8,6 +8,7 @@ import {
     validatePaper,
     prepareOverwriteData,
     getManifestDataVersion,
+    forgetStaleUrls,
 } from "@pmu/data.js";
 import { bibtexToString } from "@pmu/bibtexParser.js";
 import {
@@ -58,6 +59,54 @@ export const downloadMemory = async () => {
     const name = `PaperMemory-data-${stamp()}.json`;
     downloadTextFile(JSON.stringify(papers), name, "text/json");
     return name;
+};
+
+/**
+ * Saves the whole Memory to a file in the downloads (the file a restore reads), through the
+ * downloads API, and answers once the browser says the file is complete. Only where that API
+ * is (`chrome.downloads`: the `downloads` permission, an extension page); elsewhere
+ * downloadMemory, which cannot know.
+ * @returns {Promise<string>} The file name; rejects when the download does not start, is
+ *   interrupted or cancelled (e.g. its save dialog)
+ */
+export const saveMemory = async () => {
+    const papers = (await getStorage("papers")) ?? {};
+    // a file name every browser takes (a locale's date can hold any character)
+    const name = `PaperMemory-data-${new Date().toJSON().slice(0, 19).replaceAll(":", ".")}.json`;
+    const url = URL.createObjectURL(
+        new Blob([JSON.stringify(papers)], { type: "application/json" }),
+    );
+    const { downloads } = chrome;
+    try {
+        await new Promise((resolve, reject) => {
+            let id = null;
+            const end = (state, error) => {
+                if (state !== "complete" && state !== "interrupted") return;
+                downloads.onChanged.removeListener(changed);
+                state === "complete"
+                    ? resolve()
+                    : reject(new Error(`The download was interrupted (${error})`));
+            };
+            const changed = (delta) =>
+                delta.id === id && end(delta.state?.current, delta.error?.current);
+            downloads.onChanged.addListener(changed);
+            downloads.download({ url, filename: name }, (downloadId) => {
+                const error = chrome.runtime.lastError;
+                if (error || downloadId === undefined) {
+                    downloads.onChanged.removeListener(changed);
+                    return reject(new Error(error?.message ?? "No download"));
+                }
+                id = downloadId;
+                // over before its id was known
+                downloads.search({ id }, ([item] = []) =>
+                    end(item?.state, item?.error),
+                );
+            });
+        });
+        return name;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
 };
 
 // ---------------------------
@@ -576,6 +625,7 @@ const restoreFromFile = async (file) => {
         });
         if (!answer.ok) return restoreMessage(`Not replaced: ${answer.error}`, true);
         if (!answer.result.conflict) {
+            await forgetStaleUrls(normalized);
             const recoveryKey = answer.result.recoveryKey ?? "memoryRecovery";
             const pushed = (await shouldSync()) ? " and pushed to your sync gist" : "";
             await pushToRemote();

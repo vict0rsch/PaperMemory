@@ -20,9 +20,13 @@ const pairKey = (a, b) => (a < b ? `${a}\n${b}` : `${b}\n${a}`);
 const doiKey = (doi) =>
     validDoi(String(doi ?? "").replace(/^\s*doi:\s*/i, ""))?.toLowerCase() ?? "";
 
+/** A paper's page on arXiv (arxiv.org, www. or export.): its id, without the version */
+const ARXIV_PAGE =
+    /^https?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?(?:\.pdf)?\/?(?:[?#]|$)/i;
+
 /**
  * A record's arXiv id, without its version: from its id (Arxiv-2103.12345, an old one as
- * Arxiv-hep-th_9901001), its PDF link (arxiv.org/abs/, /pdf/ or /html/) or an arXiv DOI
+ * Arxiv-hep-th_9901001), its PDF link when it is a paper's page on arXiv, or an arXiv DOI
  * (10.48550/arXiv.…); "" when it has none
  * @param {string} id
  * @param {object} paper
@@ -31,30 +35,33 @@ const doiKey = (doi) =>
 const arxivKey = (id, paper) => {
     const arxivId =
         id.match(/^Arxiv-(.+)$/)?.[1] ??
-        String(paper.pdfLink ?? "").match(
-            /arxiv\.org\/(?:abs|pdf|html)\/(.+?)(?:\.pdf)?\/?(?:[?#]|$)/i,
-        )?.[1] ??
+        String(paper.pdfLink ?? "").match(ARXIV_PAGE)?.[1] ??
         doiKey(paper.doi).match(/^10\.48550\/arxiv\.(.+)$/)?.[1];
     return arxivId ? arxivId.toLowerCase().replace("/", "_").replace(/v\d+$/, "") : "";
 };
 
-/** A published record: it has a venue, or its Source is neither a preprint server nor a website */
-const isPublished = (paper) =>
-    !!paper.venue || ![...preprintSources, "website"].includes(paper.source);
-
 /**
- * Which of two records of one paper stays by default: the published one, else (both or
- * neither) the most visited, else the first added
- * @param {object} memory
- * @param {string[]} ids Two ids, sorted
- * @returns {string} The id of the record kept
+ * How a record ranks to be the one kept: 2 published (a venue, or a Source that is neither a
+ * preprint server nor a website), 1 a preprint, 0 a website's page
  */
-const keptByDefault = (memory, [a, b]) => {
-    const [pa, pb] = [memory[a], memory[b]];
-    if (isPublished(pa) !== isPublished(pb)) return isPublished(pa) ? a : b;
-    const visits = (Number(pa.count) || 0) - (Number(pb.count) || 0);
-    if (visits) return visits > 0 ? a : b;
-    return String(pb.addDate ?? "") < String(pa.addDate ?? "") ? b : a;
+const rank = (paper) =>
+    paper.venue || ![...preprintSources, "website"].includes(paper.source)
+        ? 2
+        : paper.source === "website"
+          ? 0
+          : 1;
+
+/** Records in the order they are kept by default: rank, most visited, first added, id */
+const keptFirst = (papers) => (a, b) =>
+    rank(papers[b]) - rank(papers[a]) ||
+    (Number(papers[b].count) || 0) - (Number(papers[a].count) || 0) ||
+    String(papers[a].addDate ?? "").localeCompare(String(papers[b].addDate ?? "")) ||
+    (a < b ? -1 : a > b ? 1 : 0);
+
+/** A record's year, null when unknown */
+const yearOf = (paper) => {
+    const year = parseInt(paper.year, 10);
+    return year > 0 ? year : null;
 };
 
 /**
@@ -104,43 +111,76 @@ const found = new WeakMap();
 
 /**
  * The pairs of stored records that may be one paper: the same title (titleKey: case,
- * punctuation, accents and articles aside; never an empty one), the same DOI (without its
- * doi.org prefix, in any case) or the same arXiv id, but those said not to be duplicates
+ * punctuation, accents and articles aside; never an empty one; years within 3 when both are
+ * known), the same DOI (without its doi.org prefix, in any case) or the same arXiv id. The
+ * records linked this way make a group, listed as a tree of pairs from the record it keeps by
+ * default (published, else preprint, else a website's page; then the most visited, the first
+ * added): k records, k - 1 pairs, each pair keeping the record nearer that one, deepest
+ * first. A record said not to be a duplicate of one of a group's records is left out of that
+ * group (it may make another).
  * @param {object} memory id -> paper, with the Memory's internal entries (state.papers)
- * @returns {{ids: string[], keep: string, why: string[]}[]} Each pair's ids sorted; keep:
- *   the one that stays by default; why: "title", "DOI", "arXiv id" (those that match). Not
- *   to be changed: the same list is given again for the same Memory object
+ * @returns {{ids: string[], keep: string, why: string[], group: string}[]} Each pair's ids
+ *   sorted; keep: the one that stays by default; why: "title", "DOI", "arXiv id" (those that
+ *   match); group: the id of the record its group keeps. Not to be changed: the same list is
+ *   given again for the same Memory object
  */
 export const findDuplicates = (memory) => {
     if (found.has(memory)) return found.get(memory);
-    const dismissed = new Set(notDuplicatePairs(memory).map(([a, b]) => pairKey(a, b)));
+    const papers = cleanPapers(memory);
+    const dismissed = new Map(); // id -> the ids it is said not to be a duplicate of
+    for (const [a, b] of notDuplicatePairs(memory))
+        for (const [x, y] of [
+            [a, b],
+            [b, a],
+        ]) {
+            if (!dismissed.has(x)) dismissed.set(x, new Set());
+            dismissed.get(x).add(y);
+        }
+    const keys = new Map(); // id -> [title, DOI, arXiv id] keys
     const groups = new Map(); // reason + key -> ids
-    for (const [id, paper] of Object.entries(cleanPapers(memory))) {
-        const keys = [titleKey(paper.title), doiKey(paper.doi), arxivKey(id, paper)];
-        keys.forEach((key, i) => {
+    for (const [id, paper] of Object.entries(papers)) {
+        keys.set(id, [titleKey(paper.title), doiKey(paper.doi), arxivKey(id, paper)]);
+        keys.get(id).forEach((key, i) => {
             if (!key) return;
-            const group = `${REASONS[i]}\n${key}`;
+            const group = `${i}\n${key}`;
             if (!groups.has(group)) groups.set(group, []);
             groups.get(group).push(id);
         });
     }
-    const pairs = new Map(); // pair key -> {ids, why: Set}
-    for (const [group, ids] of groups) {
-        const why = group.slice(0, group.indexOf("\n"));
-        for (let i = 0; i < ids.length; i++)
-            for (let j = i + 1; j < ids.length; j++) {
-                const key = pairKey(ids[i], ids[j]);
-                if (dismissed.has(key)) continue;
-                if (!pairs.has(key))
-                    pairs.set(key, { ids: [ids[i], ids[j]].sort(), why: new Set() });
-                pairs.get(key).why.add(why);
+    const why = (a, b) =>
+        REASONS.filter((_, i) => {
+            const key = keys.get(a)[i];
+            if (!key || key !== keys.get(b)[i]) return false;
+            const [ya, yb] = [yearOf(papers[a]), yearOf(papers[b])];
+            return i > 0 || !ya || !yb || Math.abs(ya - yb) <= 3;
+        });
+    const linked = (id) =>
+        new Set(
+            keys.get(id).flatMap((key, i) => (key ? groups.get(`${i}\n${key}`) : [])),
+        );
+    const left = new Set([...groups.values()].filter((ids) => ids.length > 1).flat());
+    const pairs = [];
+    for (const root of [...left].sort(keptFirst(papers))) {
+        if (!left.has(root)) continue;
+        left.delete(root);
+        const tree = new Set([root]);
+        const group = [];
+        // a Set iterated while it grows: the records in the order they join (breadth first)
+        for (const u of tree)
+            for (const v of linked(u)) {
+                if (!left.has(v)) continue;
+                const reasons = why(u, v);
+                if (
+                    !reasons.length ||
+                    [...(dismissed.get(v) ?? [])].some((d) => tree.has(d))
+                )
+                    continue;
+                left.delete(v);
+                tree.add(v);
+                group.push({ ids: [u, v].sort(), keep: u, why: reasons, group: root });
             }
+        pairs.push(...group.reverse());
     }
-    const result = [...pairs.values()].map(({ ids, why }) => ({
-        ids,
-        keep: keptByDefault(memory, ids),
-        why: REASONS.filter((r) => why.has(r)),
-    }));
-    found.set(memory, result);
-    return result;
+    found.set(memory, pairs);
+    return pairs;
 };
