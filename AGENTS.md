@@ -81,6 +81,7 @@ Before declaring completion, run a critical consistency review of your own work:
 - Check consistency with documentation produced by the `/grill-with-docs` process (`CONTEXT.md`, `CONTEXT-MAP.md`, and relevant ADRs). If code and docs disagree, flag it explicitly.
 - Challenge your own decisions: "Where did I overreach?" and "What part is inconsistent with the stated principles?"
 - If inconsistencies remain, report them explicitly and propose the smallest concrete fix.
+- This repository ships a browser extension and an MCP server. Make sure your changes are compatible with both. In particular, make sure the MCP server, including its skills / plugins etc., is updated to reflect the changes you made to the browser extension.
 
 Completion rule:
 
