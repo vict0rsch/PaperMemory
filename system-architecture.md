@@ -265,15 +265,37 @@ last-writer-wins.
 ### Why the background worker brokers fetches
 
 Several source parsers (`arxiv.js` via `fetch-arxiv-meta`, `openreview` via
-`OpenReview*JSON`) and the pipeline's Google Scholar and Semantic Scholar lookups
-(`tryPreprintMatch`; its CrossRef, DBLP and OpenAlex lookups run where the pipeline runs)
+`OpenReview*JSON`) and the pipeline's Google Scholar lookups
+(`tryPreprintMatch`; its CrossRef and DBLP lookups run where the pipeline runs)
 are routed through the worker even though `fetch` exists in content scripts. The worker
 holds `host_permissions: ["*://*/*"]`, so it can issue cross-origin requests without being
 subject to the visited page's CSP or CORS posture. Content scripts delegate via
 `sendMessageToBackground({ type: ... })`. Extension pages are the exception: the
-full-page Memory's Find published version(s) and BibMatcher (but for Google Scholar) call
-the matching services from the page (`findPublished` and the `try*` functions of
-`preprintMatching.js`), with the extension's host permissions and no visited page's CSP.
+full-page Memory's Find published version(s) and BibMatcher (but for Google Scholar,
+Semantic Scholar and OpenAlex) call the matching services from the page (`findPublished` and the `try*`
+functions of `preprintMatching.js`), with the extension's host permissions and no visited
+page's CSP.
+
+Semantic Scholar is no such exception: every Semantic Scholar lookup (the pipeline, Find
+published version(s), BibMatcher) goes through the worker (`try-semantic-scholar`,
+[`background/semanticScholar.js`](src/background/semanticScholar.js)), which reads the
+user's API key (a Credential), starts keyed requests at least 1 s apart, and blocks every
+request for 60 s (or the `Retry-After`, at most 10 min) after a 429. On a 401 or 403 with
+a key it retries without it, and marks the key rejected (`semanticScholarKeyRejected`
+holds its SHA-256 fingerprint) only when that retry succeeds. The options page tests a key
+before it is saved over a `PaperMemorySemanticScholarKeyCheck` port (a runtime message
+would reach every extension page), which the worker accepts from that page only; a 2xx
+check lifts the 429 block.
+
+OpenAlex is no such exception either, the same way: every OpenAlex lookup goes through the
+worker (`try-openalex`, [`background/openAlex.js`](src/background/openAlex.js)), which
+sends the user's API key (a Credential) as an `Authorization: Bearer` header (never as
+OpenAlex's `api_key` query parameter, so no URL carries it), does not space requests
+(OpenAlex allows 10 per second without a key), and keeps its own 429 block (60 s, or the
+`Retry-After`, at most 10 min). A 401 or 403 with a key is retried without it, and the key
+marked rejected (`openAlexKeyRejected`) only when that retry succeeds. The options page
+checks a key over a `PaperMemoryOpenAlexKeyCheck` port, against OpenAlex's free
+`/rate-limit` endpoint, which answers only a valid key.
 
 Every arXiv parse, and the PaperMemory block's PDF download for a paper not in the Memory,
 asks the worker for the paper's title, authors and year (`fetch-arxiv-meta`,
@@ -406,7 +428,7 @@ gone). Being in `papers`, it goes with exports, automatic backups, a restore (ch
 `checkBackupStructure`) and Gist sync (the first sync's Merge both keeps both sides' pairs),
 and a migration keeps it; every paper iteration skips `__` keys (`cleanPapers`,
 `isPaperId`), agents' reads and ids included. Other top-level keys: `prefs`/menu checks, `autoTags`, `ignoreSources`,
-`urlHashToId`, sync state, and automatic backups (`weeklyBackups`, keyed by date, and
+`urlHashToId`, the Credentials (`syncPAT`, `semanticScholarKey`, `openAlexKey`; with `semanticScholarKeyRejected` and `openAlexKeyRejected`, the SHA-256 fingerprint of the key Semantic Scholar or OpenAlex refused), sync state, and automatic backups (`weeklyBackups`, keyed by date, and
 `papersBackup`, keyed by `__dataVersion`, taken before a migration), which the options
 page's "Automatic backups" block lists and downloads (`src/options/io.js`). Agent access adds `agentAccess`
 (`{enabled}`), `agentLibrary` (`{libraryId}`), `agentClients` (paired clients: name,
@@ -535,9 +557,12 @@ HuggingFace pages.
   the other, and lists the proposals (Accept, Skip, Accept all in one `batch`); Stop ends
   it after the request in progress, and it stops when every service failed for 3 papers in
   a row. For one paper, the pane's "Find published version" (Apply). Both ask the services
-  from the page (`findPublished`, `preprintMatching.js`: at most `FIND_TIMEOUT`, 30 s, per
+  from the page, Semantic Scholar and OpenAlex through the worker (`findPublished`, `preprintMatching.js`: at most `FIND_TIMEOUT`, 30 s, per
   paper), share each paper's search and its status (kept in the page, `ui.busy` not held),
-  and write the publication fields as an `enrichment` `patch`. The sidebar's Possible
+  and write the publication fields as an `enrichment` `patch`. `findPublished` gives each
+  failed service's reason (limited requests: a 429; didn’t answer: no response or no time
+  left; failed: another status), which the run's line counts per service for the papers
+  not fully checked (with a link to the Semantic Scholar or OpenAlex API key row after a 429 there). The sidebar's Possible
   duplicates filter (`findDuplicates`, shown while there is a pair) lists above the table
   each pair with the record it keeps (⇄ keeps the other, a choice kept in the page), at
   most 100 drawn ("Showing 100 of N pairs"), not drawn again while neither they nor the
@@ -576,6 +601,9 @@ HuggingFace pages.
   replace only the accepted entries in the text as given (everything else, comments and
   `@string` included, byte for byte), after a warning dialog when some are not reviewed. It
   never writes the Memory or the prefs.
+- **CrossRef contact email** — every CrossRef request (`tryCrossRef`, `fetchCrossRefDataForDoi`)
+  carries `mailto=` from `crossrefMailto()` (`parsers.js`): the optional `crossrefEmail` setting
+  (options page; an ordinary local-storage key, not a Credential), else the maintainer's address.
 
 ### `sync.js` — GitHub Gist synchronisation
 

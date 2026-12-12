@@ -23,6 +23,7 @@ import {
 import { queryAll, querySelector } from "@pmu/miniquery.js";
 import { readJournalAbbreviations } from "@pmu/state.js";
 import { sourceError } from "@pmu/sources/base.js";
+import { getStorage } from "@pmu/data.js";
 
 export const flipAuthor = (author) => author.split(", ").reverse().join(" ");
 
@@ -185,9 +186,32 @@ export const extractCrossrefData = (crossrefResponse) => {
     return { ...bibData, bibtex, venue };
 };
 
+const DEFAULT_CROSSREF_EMAIL = "schmidtv@mila.quebec";
+
+/**
+ * A plausible email: trimmed, one "@" with text on both sides, no space
+ * @param {string} email
+ * @returns {boolean}
+ */
+export const isValidContactEmail = (email) =>
+    typeof email === "string" && /^[^@\s]+@[^@\s]+$/.test(email.trim());
+
+/**
+ * The `mailto` value of every Crossref request (Crossref's polite pool, limited per
+ * email): the user's contact email (storage key `crossrefEmail`) when it is a plausible
+ * email, else the maintainer's.
+ * @returns {Promise<string>} URL-encoded, ready for `mailto=${...}`
+ */
+export const crossrefMailto = async () => {
+    const email = await getStorage("crossrefEmail").catch(() => undefined);
+    return encodeURIComponent(
+        isValidContactEmail(email) ? email.trim() : DEFAULT_CROSSREF_EMAIL,
+    );
+};
+
 export const fetchCrossRefDataForDoi = async (doi) => {
     const { data, status } = await fetchJSON(
-        `https://api.crossref.org/works/${doi}?mailto=schmidtv%40mila.quebec`,
+        `https://api.crossref.org/works/${doi}?mailto=${await crossrefMailto()}`,
     );
     return { data: extractCrossrefData(data), status };
 };

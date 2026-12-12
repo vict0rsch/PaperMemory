@@ -524,6 +524,9 @@ th[aria-sort="ascending"] .m-sort .pm-i {
     font-size: var(--pm-fs-sm);
     overflow-wrap: anywhere;
 }
+#m-pubrun-why {
+    margin-top: 4px;
+}
 .m-pubrun .m-pubrun-x {
     width: 26px;
     height: 26px;

@@ -434,7 +434,7 @@ The tag is fixed when the project gets its first paper. Changing the project's n
 
 !!! info "Renaming a project tag"
 
-    The Project tag is fixed. You can rename or merge it in the options page, under Tags & matching → Tags. Agents keep applying the Project's original tag to new papers.
+    The Project tag is fixed. You can rename or merge it in the options page, under Tags. Agents keep applying the Project's original tag to new papers.
 
 To filter a project's papers in your Memory, type `t:proj-protein-lm-survey` in the search field and press ++tab++.
 
@@ -626,7 +626,7 @@ Agents often repeat PaperMemory's messages in their own words. The word before t
 | `no-project: This session has no Project: see get_project` | The agent works without a project (see [Folders without a project](#folders-without-a-project)). | Start the agent from your project folder. |
 | `not-found: No paper has this id` | The paper is no longer in your Memory, or the agent used a wrong id. | Ask the agent to search again. |
 | `bad-args: ...` | The agent sent something PaperMemory refuses, such as a tag containing `proj-`, or a text that is too long. The message names the argument and the rule. | The agent usually fixes it by itself. |
-| `too-large: The BibTeX export exceeds 900000 bytes` or `too-large: The answer exceeds 1 MiB` | Too much to send at once. | Export the project's tag from the options page: Import & export → Export by tag. |
+| `too-large: The BibTeX export exceeds 900000 bytes` or `too-large: The answer exceeds 1 MiB` | Too much to send at once. | Export the project's tag from the options page: Data management → Export by tag. |
 | `write-failed: PaperMemory could not save this change. ...` | PaperMemory could not write to the browser's storage. The change was not made. | Ask the agent to try again. If it keeps happening, restart the browser. |
 | `internal: ...`, such as `PaperMemory could not complete this operation: an unexpected error happened inside PaperMemory. ...` or `an unexpected error happened in PaperMemory's agent tools. ...` | Something unexpected happened. | Try again. If it keeps happening, [open an issue](https://github.com/vict0rsch/PaperMemory/issues). For the agent tools, your agent's MCP logs have the details. |
 

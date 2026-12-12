@@ -20,7 +20,7 @@ for (const name of ["papermemory", "papermemory-setup"]) {
 test("papermemory/SKILL.md carries the Tag rename hint verbatim", () => {
     assert.ok(
         skill("papermemory").includes(
-            "The Project tag is fixed. You can rename or merge it in the options page, under Tags & matching → Tags. Agents keep applying the Project's original tag to new papers.",
+            "The Project tag is fixed. You can rename or merge it in the options page, under Tags. Agents keep applying the Project's original tag to new papers.",
         ),
     );
 });

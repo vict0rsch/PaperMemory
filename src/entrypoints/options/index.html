@@ -43,11 +43,15 @@
                         ><span class="pm-spacer"></span><span class="pm-count"></span
                     ></a>
                     <a href="#tags" data-nav="tags"
-                        ><i data-i="tag"></i><span>Tags &amp; matching</span
+                        ><i data-i="tag"></i><span>Tags</span
+                        ><span class="pm-spacer"></span><span class="pm-count"></span
+                    ></a>
+                    <a href="#matching" data-nav="matching"
+                        ><i data-i="link"></i><span>Preprint matching</span
                         ><span class="pm-spacer"></span><span class="pm-count"></span
                     ></a>
                     <a href="#data" data-nav="data"
-                        ><i data-i="download"></i><span>Import &amp; export</span
+                        ><i data-i="download"></i><span>Data management</span
                         ><span class="pm-spacer"></span><span class="pm-count"></span
                     ></a>
                     <a href="#sync" data-nav="sync"
@@ -518,9 +522,9 @@
                     </div>
                 </section>
 
-                <!-- ================= TAGS & MATCHING ================= -->
+                <!-- ================= TAGS ================= -->
                 <section class="o-section" id="tags" aria-labelledby="tags-title">
-                    <h2 class="o-section-title" id="tags-title">Tags &amp; matching</h2>
+                    <h2 class="o-section-title" id="tags-title">Tags</h2>
                     <div
                         class="o-card"
                         id="auto-tagging"
@@ -675,6 +679,17 @@
                             ></p>
                         </div>
                     </div>
+                </section>
+
+                <!-- ================= PREPRINT MATCHING ================= -->
+                <section
+                    class="o-section"
+                    id="matching"
+                    aria-labelledby="matching-title"
+                >
+                    <h2 class="o-section-title" id="matching-title">
+                        Preprint matching
+                    </h2>
 
                     <div class="o-card">
                         <div
@@ -706,6 +721,148 @@
                             ></a>
                         </div>
                         <div
+                            class="pm-row o-row o-token"
+                            id="s2-key"
+                            data-s
+                            data-k="semantic scholar api key rate limit 429 too many requests"
+                        >
+                            <div class="pm-row-text">
+                                <label class="pm-row-label" for="s2-key-input"
+                                    >Semantic Scholar API key</label
+                                >
+                                <div class="pm-row-help">
+                                    Optional. With your own free key, Semantic Scholar
+                                    limits your requests only, not everyone's at once,
+                                    so fewer lookups fail. Your key is stored in this
+                                    browser's extension storage and only sent to
+                                    Semantic Scholar's API.
+                                    <a
+                                        class="pm-out"
+                                        href="https://www.semanticscholar.org/product/api#api-key-form"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        data-tip="Request a key from Semantic Scholar"
+                                        >Request a key</a
+                                    >
+                                </div>
+                                <div
+                                    class="pm-field-msg"
+                                    id="s2-key-feedback"
+                                    role="status"
+                                ></div>
+                            </div>
+                            <input
+                                class="pm-input o-pat"
+                                id="s2-key-input"
+                                type="password"
+                                autocomplete="off"
+                                spellcheck="false"
+                            />
+                            <button type="button" id="save-s2-key" class="pm-btn">
+                                Save
+                            </button>
+                            <button
+                                type="button"
+                                id="clear-s2-key"
+                                class="pm-btn pm-btn-ghost"
+                            >
+                                Clear
+                            </button>
+                        </div>
+                        <div
+                            class="pm-row o-row o-token"
+                            id="openalex-key"
+                            data-s
+                            data-k="openalex api key rate limit 429 too many requests daily budget"
+                        >
+                            <div class="pm-row-text">
+                                <label class="pm-row-label" for="openalex-key-input"
+                                    >OpenAlex API key</label
+                                >
+                                <div class="pm-row-help">
+                                    Optional. Without a key, OpenAlex allows about 100
+                                    lookups a day, so lookups there often fail. Your own
+                                    free key allows ten times more. Your key is stored
+                                    in this browser's extension storage and only sent to
+                                    OpenAlex's API.
+                                    <a
+                                        class="pm-out"
+                                        href="https://openalex.org/settings/api"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        data-tip="Request a key from OpenAlex"
+                                        >Request a key</a
+                                    >
+                                </div>
+                                <div
+                                    class="pm-field-msg"
+                                    id="openalex-key-feedback"
+                                    role="status"
+                                ></div>
+                            </div>
+                            <input
+                                class="pm-input o-pat"
+                                id="openalex-key-input"
+                                type="password"
+                                autocomplete="off"
+                                spellcheck="false"
+                            />
+                            <button type="button" id="save-openalex-key" class="pm-btn">
+                                Save
+                            </button>
+                            <button
+                                type="button"
+                                id="clear-openalex-key"
+                                class="pm-btn pm-btn-ghost"
+                            >
+                                Clear
+                            </button>
+                        </div>
+                        <div
+                            class="pm-row o-row o-token"
+                            id="crossref-email"
+                            data-s
+                            data-k="crossref contact email mailto polite pool rate limit"
+                        >
+                            <div class="pm-row-text">
+                                <label class="pm-row-label" for="crossref-email-input"
+                                    >Contact email for Crossref</label
+                                >
+                                <div class="pm-row-help">
+                                    Optional. Crossref answers faster when requests
+                                    carry a contact email, and limits requests per
+                                    email. Without yours, PaperMemory sends its
+                                    maintainer's, shared by every user.
+                                </div>
+                                <div
+                                    class="pm-field-msg"
+                                    id="crossref-email-feedback"
+                                    role="status"
+                                ></div>
+                            </div>
+                            <input
+                                class="pm-input o-pat"
+                                id="crossref-email-input"
+                                type="text"
+                                autocomplete="off"
+                                spellcheck="false"
+                            />
+                            <button
+                                type="button"
+                                id="save-crossref-email"
+                                class="pm-btn"
+                            >
+                                Save
+                            </button>
+                            <button
+                                type="button"
+                                id="clear-crossref-email"
+                                class="pm-btn pm-btn-ghost"
+                            >
+                                Clear
+                            </button>
+                        </div>
+                        <div
                             class="pm-row o-row"
                             data-s
                             data-k="bibmatcher bib bibtex latex bibliography"
@@ -734,7 +891,7 @@
 
                 <!-- ================= IMPORT & EXPORT ================= -->
                 <section class="o-section" id="data" aria-labelledby="data-title">
-                    <h2 class="o-section-title" id="data-title">Import &amp; export</h2>
+                    <h2 class="o-section-title" id="data-title">Data management</h2>
                     <div class="o-card">
                         <div class="o-io">
                             <div
@@ -917,9 +1074,15 @@
                         >
                             <h4>Automatic backups</h4>
                             <p>
-                                PaperMemory keeps a copy of your Memory every week, and
-                                before each update that changes how papers are stored.
-                                They stay in this browser only.
+                                PaperMemory keeps a copy of your Memory once a week, and
+                                one before each update that changes how papers are
+                                stored. Only the last 6 weekly copies (about 5 weeks
+                                back) and the last 5 update copies are kept, older ones
+                                are deleted. A weekly copy is only made when you open
+                                PaperMemory, so a week you don’t use it has none. These
+                                copies stay in this browser only: uninstalling
+                                PaperMemory or clearing the browser’s data deletes them.
+                                For a backup that lasts, export your Memory below.
                             </p>
                             <ul class="o-backup-list" id="backups-list"></ul>
                             <p class="o-muted" id="backups-empty" hidden>

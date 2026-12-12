@@ -1,6 +1,7 @@
 // Options page: one page, seven groups, a sticky side nav with
 // a settings search. Every pref is written with updatePrefs (same keys as the popup menu);
-// sections live in tags.js, io.js, syncSettings.js and agentAccessUI.js.
+// sections live in tags.js, io.js, syncSettings.js, apiKeySettings.js and
+// agentAccessUI.js.
 import {
     getPrefs,
     updatePrefs,
@@ -20,6 +21,7 @@ import { setupSources } from "@pm/shared/js/sourcePicker.js";
 import { setupTags, refreshTags, tagsAreBusy } from "@pm/options/tags.js";
 import { setupIO, refreshIO } from "@pm/options/io.js";
 import { setupSync } from "@pm/options/syncSettings.js";
+import { setupApiKeys, setupCrossrefEmail } from "@pm/options/apiKeySettings.js";
 import { setupAgentAccess } from "@pm/options/agentAccessUI.js";
 
 const $ = (id) => document.getElementById(id);
@@ -286,6 +288,8 @@ const followMemoryChanges = () => {
     await setupSources((on, total) => setNavCount("capture", `${on}/${total}`));
     await setupTags(() => refreshMemoryViews());
     setupIO();
+    await setupApiKeys();
+    await setupCrossrefEmail();
     refreshMemoryViews();
     followMemoryChanges();
     $("open-browser-shortcuts").addEventListener("click", openShortcutSettings);

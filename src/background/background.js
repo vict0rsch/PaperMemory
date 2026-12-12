@@ -15,10 +15,8 @@ import { isSourceURL, parseIdFromUrl } from "@pmu/urls.js";
 import { initState, downloadPaperPdf } from "@pmu/state.js";
 import { matchPapersToFiles } from "@pmu/files.js";
 import {
-    trySemanticScholar,
     tryCrossRef,
     tryDBLP,
-    tryOpenAlex,
     isPreprintRecord,
     MATCH_TIMEOUT,
 } from "@pmu/preprintMatching.js";
@@ -35,7 +33,18 @@ import {
 } from "@pmu/functions.js";
 import { initAgentAccess } from "@pm/background/agentAccess.js";
 import { fetchArxivMeta } from "@pm/background/arxivMeta.js";
+import {
+    searchSemanticScholar,
+    checkSemanticScholarKey,
+} from "@pm/background/semanticScholar.js";
+import { searchOpenAlex, checkOpenAlexKey } from "@pm/background/openAlex.js";
 import { createBadge } from "@pm/background/badge.js";
+
+// the options page's API key checks, by port name
+const KEY_CHECKS = new Map([
+    ["PaperMemorySemanticScholarKeyCheck", checkSemanticScholarKey],
+    ["PaperMemoryOpenAlexKeyCheck", checkOpenAlexKey],
+]);
 
 export function initBackground() {
     serveMemoryOps(); // this context runs the Memory's write queue for every page
@@ -488,13 +497,17 @@ export function initBackground() {
                     sendResponse(undefined);
                 });
         } else if (payload.type === "try-semantic-scholar") {
-            trySemanticScholar(payload.paper, false).then(sendResponse);
+            // a rejection still answers, or BibMatcher waits for ever
+            searchSemanticScholar(payload.paper).then(sendResponse, () =>
+                sendResponse({ status: 404 }),
+            );
         } else if (payload.type === "try-cross-ref") {
             tryCrossRef(payload.paper, false).then(sendResponse);
         } else if (payload.type === "try-dblp") {
             tryDBLP(payload.paper, false).then(sendResponse);
         } else if (payload.type === "try-openalex") {
-            tryOpenAlex(payload.paper, false).then(sendResponse);
+            // a rejection still answers, or BibMatcher waits for ever
+            searchOpenAlex(payload.paper).then(sendResponse, () => sendResponse({}));
         } else if (payload.type === "fetch-arxiv-meta") {
             // {title, authors, year}, else {status}: why not (e.g. 429, arXiv limits
             // PaperMemory's requests), which the arXiv parse reports
@@ -597,6 +610,25 @@ export function initBackground() {
             port.onDisconnect.addListener(async function () {
                 log("[chrome.runtime.onConnect] Popup disconnected.");
                 await pushSyncPapers();
+            });
+        } else if (KEY_CHECKS.has(port.name)) {
+            // the options page's key checks: a port, as a runtime message would reach
+            // every extension page; from the options page only (not the offscreen
+            // agentIngest.html)
+            if (
+                port.sender.url?.split(/[?#]/)[0] !==
+                chrome.runtime.getURL("options.html")
+            ) {
+                port.disconnect();
+                return;
+            }
+            let open = true;
+            port.onDisconnect.addListener(() => (open = false));
+            port.onMessage.addListener((msg) => {
+                KEY_CHECKS.get(port.name)(msg.key)
+                    .catch(() => ({ result: "unconfirmed" }))
+                    // the page may have closed meanwhile
+                    .then((answer) => open && port.postMessage(answer));
             });
         }
     });

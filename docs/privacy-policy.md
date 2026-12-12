@@ -18,6 +18,14 @@ PaperMemory does not operate any server, proxy, or intermediary in this process.
 
 The developer of PaperMemory has no access to your GitHub data, your token, or your synced content.
 
+## Semantic Scholar API key
+
+Saving a Semantic Scholar API key in the options page is optional. Your key is stored locally in your browser's extension storage and is sent only to Semantic Scholar's API, as a request header, with PaperMemory's requests to Semantic Scholar. It is never shared with the developer or any other third party. It is not part of your Memory, your exports, your automatic backups or your Gist.
+
+## OpenAlex API key
+
+Saving an OpenAlex API key in the options page is optional. Your key is stored locally in your browser's extension storage and is sent only to OpenAlex's API, as a request header, with PaperMemory's requests to OpenAlex. It is never shared with the developer or any other third party. It is not part of your Memory, your exports, your automatic backups or your Gist.
+
 ## Agent Access
 
 If you turn on the optional Agent access feature, PaperMemory lets AI agents running on your computer that you have explicitly allowed (one by one, revocable at any time) read your Memory and add papers to it. Your Memory is then sent to those local programs, which may send it to their AI provider. This is off by default, uses a local connection that only your user account can open, and PaperMemory operates no server for it. See [Agent access](agents.md).
@@ -28,7 +36,7 @@ PaperMemory does **not** include any analytics, telemetry, tracking pixels, or t
 
 ## Third-Party Services
 
-Besides the optional GitHub Gist sync described above, PaperMemory sends requests to academic and publication services (e.g., arXiv, DataCite, OpenReview, CrossRef, DBLP, Semantic Scholar, OpenAlex) to fetch metadata and enrich paper information. These requests contain a paper's title or identifier (such as its DOI or arXiv id), sent as-is. Requests to CrossRef also include the PaperMemory developer's contact email, as CrossRef asks of API clients. It is not your email. Your notes, tags and the rest of your Memory are not included. As with any web request, these services can see your IP address.
+Besides the optional GitHub Gist sync described above, PaperMemory sends requests to academic and publication services (e.g., arXiv, DataCite, OpenReview, CrossRef, DBLP, Semantic Scholar, OpenAlex) to fetch metadata and enrich paper information. These requests contain a paper's title or identifier (such as its DOI or arXiv id), sent as-is. Requests to CrossRef also include a contact email, as CrossRef asks of API clients: the PaperMemory developer's, or, if you entered one in the options page (optional), yours. It is stored locally in your browser's extension storage and sent to CrossRef only. If you saved a Semantic Scholar or OpenAlex API key, requests to that service also carry it. Your notes, tags and the rest of your Memory are not included. As with any web request, these services can see your IP address.
 
 ## Changes to This Policy
 

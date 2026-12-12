@@ -12,7 +12,7 @@ import {
 } from "@pmu/functions.js";
 import { journalAbbreviations } from "@pmu/config.js";
 import { bibtexToObject, bibtexToString } from "@pmu/bibtexParser.js";
-import { fetchJSON } from "@pmu/parsers.js";
+import { fetchJSON, crossrefMailto } from "@pmu/parsers.js";
 import { readJournalAbbreviations } from "@pmu/state.js";
 import { semanticScholarVenue, abbreviateVenue } from "@pmu/venues.js";
 
@@ -206,7 +206,7 @@ export const tryCrossRef = async (paper, toBackground) => {
     }
     try {
         // the 5 best title matches: the published version is not always the first one
-        const api = `https://api.crossref.org/works?rows=5&mailto=schmidtv%40mila.quebec&select=event%2Ctitle%2Cissued%2Ctype%2CDOI&query.title=${encodeURIComponent(
+        const api = `https://api.crossref.org/works?rows=5&mailto=${await crossrefMailto()}&select=event%2Ctitle%2Cissued%2Ctype%2CDOI&query.title=${encodeURIComponent(
             paper.title,
         )}`;
         const response = await fetch(api, withDeadline());
@@ -391,19 +391,23 @@ export const tryDBLP = async (paper, toBackground) => {
     }
 };
 
-export const trySemanticScholar = async (paper, toBackground) => {
-    if (toBackground) {
-        return await sendMessageToBackground({
-            type: "try-semantic-scholar",
-            paper,
-        });
-    }
+/**
+ * A Semantic Scholar match for the paper. Every context goes through the background,
+ * which holds the user's key and Semantic Scholar's rate limits
+ */
+export const trySemanticScholar = async (paper) => {
+    return await sendMessageToBackground({ type: "try-semantic-scholar", paper });
+};
+
+/** The Semantic Scholar search URL for the paper's title */
+export const semanticScholarSearchUrl = (paper) =>
+    `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(
+        paper.title,
+    )}&fields=title,venue,year,authors,externalIds,url,publicationVenue&limit=5`;
+
+/** The paper's match in Semantic Scholar's answer ({data, status}) to its search */
+export const semanticScholarMatch = async (paper, { data, status }) => {
     try {
-        const { data, status } = await fetchJSONRetry(
-            `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(
-                paper.title,
-            )}&fields=title,venue,year,authors,externalIds,url,publicationVenue&limit=5`,
-        );
         const matches = data;
 
         if (matches && Array.isArray(matches.data) && matches.data.length > 0) {
@@ -501,16 +505,24 @@ export const tryGoogleScholar = async (paper) => {
 // team and on the same data, replaces it.
 const OPENALEX_PUBLISHED = new Set(["journal", "conference"]);
 
-export const tryOpenAlex = async (paper, toBackground) => {
-    if (toBackground) {
-        return await sendMessageToBackground({ type: "try-openalex", paper });
-    }
+/**
+ * An OpenAlex match for the paper. Every context goes through the background, which holds
+ * the user's key and OpenAlex's rate limits
+ */
+export const tryOpenAlex = async (paper) => {
+    return await sendMessageToBackground({ type: "try-openalex", paper });
+};
+
+/** The OpenAlex search URL for the paper's title */
+export const openAlexSearchUrl = (paper) => {
+    // "," and "|" separate filter values: not part of the searched title
+    const query = encodeURIComponent(paper.title.replace(/[,|]/g, " "));
+    return `https://api.openalex.org/works?filter=title.search:${query}&per_page=10&select=id,doi,display_name,publication_year,type,primary_location`;
+};
+
+/** The paper's match in OpenAlex's answer ({data, status}) to its search */
+export const openAlexMatch = async (paper, { data, status }) => {
     try {
-        // "," and "|" separate filter values: not part of the searched title
-        const query = encodeURIComponent(paper.title.replace(/[,|]/g, " "));
-        const { data, status } = await fetchJSONRetry(
-            `https://api.openalex.org/works?filter=title.search:${query}&per_page=10&select=id,doi,display_name,publication_year,type,primary_location`,
-        );
         const results = data?.results;
         const match = (Array.isArray(results) ? results : []).find((work) => {
             // a malformed record is skipped, not the whole answer
@@ -570,7 +582,7 @@ export const tryPreprintMatch = async (paper) => {
     let names = ["GoogleScholar", "SemanticScholar", "CrossRef", "DBLP", "OpenAlex"];
     let matchPromises = [
         silentPromiseTimeout(tryGoogleScholar(paper)),
-        silentPromiseTimeout(trySemanticScholar(paper, true)),
+        silentPromiseTimeout(trySemanticScholar(paper)),
         silentPromiseTimeout(tryCrossRef(paper)),
         silentPromiseTimeout(tryDBLP(paper)),
         silentPromiseTimeout(tryOpenAlex(paper)),
@@ -617,11 +629,12 @@ export const FIND_TIMEOUT = 30000;
  * @param {(name: string) => void} [onProvider] Gets each service's name before it is asked
  * @param {{signal?: AbortSignal, timeout?: number}} [opts] signal: once it is aborted, no
  *   other service is asked (the one being asked is awaited); timeout: FIND_TIMEOUT
- * @returns {Promise<{match?: object, source?: string, failed: string[], stopped?: boolean}>}
+ * @returns {Promise<{match?: object, source?: string, failed: string[], reasons: object, stopped?: boolean}>}
  *   The first match and the service that found it; `failed`: the services that gave no
  *   answer (no response, a timeout, none in the time left) or an error status (e.g. 429),
- *   unlike those answering no match; `stopped`: the signal ended it before every service
- *   was asked
+ *   unlike those answering no match; `reasons`: each failed service's reason, by name
+ *   ("limited requests": 429, "didn’t answer": no status, "failed": another one);
+ *   `stopped`: the signal ended it before every service was asked
  */
 export const findPublished = async (
     paper,
@@ -629,9 +642,10 @@ export const findPublished = async (
     { signal, timeout = FIND_TIMEOUT } = {},
 ) => {
     const failed = [];
+    const reasons = {};
     const end = Date.now() + timeout;
     for (const [name, find] of PUBLISHED_SOURCES) {
-        if (signal?.aborted) return { failed, stopped: true };
+        if (signal?.aborted) return { failed, reasons, stopped: true };
         // no answer within the time left (none left: not asked), as no answer at all
         let match;
         const left = end - Date.now();
@@ -639,10 +653,20 @@ export const findPublished = async (
             onProvider(name);
             match = await silentPromiseTimeout(find(paper), left);
         }
-        if (match?.venue) return { match, source: name, failed };
-        if (!/^2\d\d$/.test(String(match?.status))) failed.push(name);
+        if (match?.venue) return { match, source: name, failed, reasons };
+        const status = match?.status;
+        if (!/^2\d\d$/.test(String(status))) {
+            failed.push(name);
+            // no status (0 or none): no response, a timeout, none in the time left
+            reasons[name] =
+                status === 429
+                    ? "limited requests"
+                    : status
+                      ? "failed"
+                      : "didn’t answer";
+        }
     }
-    return { failed };
+    return { failed, reasons };
 };
 
 /**

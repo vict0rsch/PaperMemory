@@ -265,7 +265,7 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   in PaperMemory today; agents can list a Project's papers, attach existing papers to it (tag
   and membership only, no ownership), and export its BibTeX in the same format as the options
   page's tag export (papers without BibTeX are skipped and reported). A relabel changes only
-  the display label. Users can rename or merge the tag in the options page (Tags & matching → Tags);
+  the display label. Users can rename or merge the tag in the options page (Tags);
   they are told so, and that agents keep applying the Project's original tag.
   Membership is keyed by a salted hash, so it is per machine; the tags travel with Gist sync.
 - **The Native host only forwards.** It parses each line only to rewrite request ids per
@@ -302,7 +302,7 @@ and Firefox, all lifecycle checks passed, including 65 min and 8 h idles).
   `getManifest` with it before `initState`, which needs the data version. Offscreen
   documents only get `chrome.runtime`, so the background proxies their storage calls, only
   while the document exists (from just before it is created, since its initialization reads
-  storage), only from that document, never returning sync credentials, backups or Agent access
+  storage), only from that document, never returning credentials, backups or Agent access
   keys, and writing only `urlHashToId` (its Memory writes are queue operations sent to the
   background like a page's; other writes, such as backups, are dropped because other
   PaperMemory contexts, popup and content scripts, perform them). On Firefox the

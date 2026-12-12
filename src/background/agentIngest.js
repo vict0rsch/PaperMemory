@@ -1,4 +1,5 @@
 // ES Module imports
+import { CREDENTIAL_KEYS } from "@pmu/config.js";
 import { logError } from "@pmu/functions.js";
 import { isPaper, addOrUpdatePaper } from "@pmu/paper.js";
 import { knownPaperPages, sourceFromIs } from "@pmu/sources/index.js";
@@ -12,9 +13,9 @@ import { urlToDoi, resolveDoi } from "@pmu/urls.js";
 // Firefox, in the background page.
 
 // storage keys the offscreen document never reads, besides the Agent access keys
-// (`agent*`): sync credentials and state, and backups
+// (`agent*`): credentials, sync state, backups
 const HIDDEN_KEYS = [
-    "syncPAT",
+    ...CREDENTIAL_KEYS,
     "syncId",
     "syncState",
     "syncTest",
@@ -137,7 +138,7 @@ export const ingest = async ({ url, tags, provenance, projectHash }) => {
 
 /**
  * Filter a storage call of the offscreen document before the background makes it:
- * a `get` reads neither sync credentials and state, nor backups, nor Agent access
+ * a `get` reads neither credentials, sync state, backups, nor Agent access
  * keys (they are reported absent); a `set` writes only `urlHashToId` (other keys, such
  * as `papers`, are dropped, and the call still completes).
  * @param {string} op "get" or "set"

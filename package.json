@@ -7,6 +7,7 @@
         "browser": "npm run build:chrome && openBrowser=true node test/tmpBrowser.js",
         "build:chrome": "wxt build",
         "build:firefox": "wxt build --browser firefox",
+        "build:ext+agent": "npm run build && (cd agent && npm run build)",
         "build": "wxt build && wxt build --browser firefox",
         "dev:firefox": "wxt --browser firefox",
         "dev:watch": "WXT_NO_BROWSER=1 wxt",

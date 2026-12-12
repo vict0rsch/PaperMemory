@@ -13,6 +13,7 @@ import {
     PROTOCOL_MAX,
     RECOMMENDED_AGENT_TOOLS_VERSION,
 } from "@pm/background/agentAccess.js";
+import { sha256Hex } from "@pmu/agentOps.js";
 import {
     findExtensionId,
     makeBrowser,
@@ -124,6 +125,11 @@ describe("Options page", function () {
         }
         return page.evaluate(() => window.__downloads);
     };
+    // a locked row (saved key or email in use): Edit unlocks it
+    const unlock = async (row) => {
+        if (await page.$eval(`#${row}-input`, (el) => el.disabled))
+            await page.click(`#save-${row}`);
+    };
     const confirmDialog = async (value = "ok") => {
         await page.waitForSelector("#o-dialog[open]");
         await page.click(`#o-dialog-foot button[value="${value}"]`);
@@ -177,6 +183,10 @@ describe("Options page", function () {
             prefs: { checkNoAuto: false, checkKeepMemorySearch: false, theme: "light" },
             syncPAT: "",
             syncState: false,
+            semanticScholarKey: "",
+            semanticScholarKeyRejected: "",
+            openAlexKey: "",
+            openAlexKeyRejected: "",
         });
         await openOptions();
     });
@@ -186,15 +196,16 @@ describe("Options page", function () {
     });
 
     describe("Page", function () {
-        it("has the seven groups, a password token field and no remote stylesheet or script", async function () {
+        it("has the eight groups, a password token field and no remote stylesheet or script", async function () {
             const groups = await page.$$eval(".o-nav a", (as) =>
                 as.map((a) => a.querySelector("span").textContent),
             );
             expect(groups).toEqual([
                 "General",
                 "Capture & sources",
-                "Tags & matching",
-                "Import & export",
+                "Tags",
+                "Preprint matching",
+                "Data management",
                 "Sync",
                 "Agent access",
                 "Keyboard shortcuts",
@@ -218,6 +229,33 @@ describe("Options page", function () {
                 (el) => el.textContent,
             );
             expect(cmd.length).toBeGreaterThan(0);
+        });
+    });
+
+    describe("Sections", function () {
+        it("has a Preprint matching section after Tags, with the keys and the Crossref email", async function () {
+            const link = await page.$eval('.o-nav a[data-nav="matching"]', (a) => ({
+                href: a.getAttribute("href"),
+                text: a.querySelector("span").textContent,
+            }));
+            expect(link).toEqual({ href: "#matching", text: "Preprint matching" });
+            expect(
+                await page.$eval("#matching-title", (el) => el.textContent.trim()),
+            ).toBe("Preprint matching");
+            expect(await page.$eval("#tags-title", (el) => el.textContent)).toBe(
+                "Tags",
+            );
+            for (const id of ["s2-key", "openalex-key", "crossref-email"]) {
+                expect(await page.$(`#matching #${id}`)).not.toBeNull();
+            }
+            expect(await page.$("#tags #tag-manager")).not.toBeNull();
+            expect(await page.$("#tags #preprint-matching")).toBeNull();
+        });
+
+        it("calls the data section Data management", async function () {
+            expect(await page.$eval("#data-title", (el) => el.textContent)).toBe(
+                "Data management",
+            );
         });
     });
 
@@ -691,6 +729,611 @@ describe("Options page", function () {
             } finally {
                 await memory.close();
             }
+        });
+
+        describe("Semantic Scholar API key", function () {
+            const KEY = "test-key";
+            let workerCdp, seen, answer;
+            const feedback = () =>
+                page.$eval("#s2-key-feedback", (el) => el.textContent.trim());
+            const waitForFeedback = (text) =>
+                page.waitForFunction(
+                    (t) =>
+                        document
+                            .querySelector("#s2-key-feedback")
+                            .textContent.trim() === t,
+                    { timeout: 10000 },
+                    text,
+                );
+            const save = async (key) => {
+                await unlock("s2-key");
+                await page.$eval("#s2-key-input", (el) => (el.value = ""));
+                await page.type("#s2-key-input", key);
+                await page.click("#save-s2-key");
+            };
+
+            before(async function () {
+                // the key check is made by the service worker: answered here, never live
+                const worker = await browser.waitForTarget(
+                    (t) => t.type() === "service_worker",
+                );
+                workerCdp = await worker.createCDPSession();
+                await workerCdp.send("Fetch.enable", {
+                    patterns: [{ urlPattern: "https://api.semanticscholar.org/*" }],
+                });
+                workerCdp.on("Fetch.requestPaused", (e) => {
+                    const { url, method, headers } = e.request;
+                    if (method !== "OPTIONS") {
+                        seen.push({ url, key: headers["x-api-key"] });
+                    }
+                    workerCdp
+                        .send("Fetch.fulfillRequest", {
+                            requestId: e.requestId,
+                            responseCode: method === "OPTIONS" ? 204 : answer,
+                            responseHeaders: [
+                                { name: "content-type", value: "application/json" },
+                                { name: "access-control-allow-origin", value: "*" },
+                                { name: "access-control-allow-headers", value: "*" },
+                            ],
+                            body: Buffer.from(
+                                method === "OPTIONS" ? "" : "{}",
+                            ).toString("base64"),
+                        })
+                        .catch(() => {});
+                });
+            });
+            beforeEach(() => {
+                seen = [];
+                answer = 200;
+            });
+            after(async function () {
+                await workerCdp?.send("Fetch.disable").catch(() => {});
+                await workerCdp?.detach().catch(() => {});
+            });
+
+            it("has a password field, Save and Clear", async function () {
+                expect(await page.$eval("#s2-key-input", (el) => el.type)).toBe(
+                    "password",
+                );
+                expect(await visible("#save-s2-key")).toBe(true);
+                expect(await visible("#clear-s2-key")).toBe(true);
+            });
+
+            it("stores a key Semantic Scholar accepts, checking it once with x-api-key", async function () {
+                // it was rejected before: saving it again clears its fingerprint
+                await storageSet({ semanticScholarKeyRejected: await sha256Hex(KEY) });
+                await save(KEY);
+                await waitForFeedback("Key saved. Semantic Scholar accepted it.");
+                expect(
+                    await page.$eval("#s2-key-feedback", (el) => el.className),
+                ).toMatch(/is-ok/);
+                expect(await storageGet("semanticScholarKey")).toBe(KEY);
+                expect(await storageGet("semanticScholarKeyRejected")).toBe("");
+                expect(seen).toHaveLength(1);
+                expect(seen[0].key).toBe(KEY);
+                expect(new URL(seen[0].url).host).toBe("api.semanticscholar.org");
+            });
+
+            it("checks the key over a port: no other extension page receives it", async function () {
+                const popup = await openPopup();
+                try {
+                    await popup.evaluate(() => {
+                        window.__messages = [];
+                        chrome.runtime.onMessage.addListener((m) => {
+                            window.__messages.push(JSON.stringify(m));
+                        });
+                    });
+                    await page.bringToFront();
+                    await save(KEY);
+                    await waitForFeedback("Key saved. Semantic Scholar accepted it.");
+                    expect(seen).toHaveLength(1);
+                    const messages = await popup.evaluate(() => window.__messages);
+                    expect(messages.filter((m) => m.includes(KEY))).toEqual([]);
+                } finally {
+                    await popup.close();
+                }
+            });
+
+            it("refuses a key check from another extension page", async function () {
+                const popup = await openPopup();
+                try {
+                    const reply = await popup.evaluate(
+                        (key) =>
+                            new Promise((resolve) => {
+                                const port = chrome.runtime.connect({
+                                    name: "PaperMemorySemanticScholarKeyCheck",
+                                });
+                                port.onMessage.addListener(resolve);
+                                port.onDisconnect.addListener(() =>
+                                    resolve("disconnected"),
+                                );
+                                port.postMessage({ key });
+                            }),
+                        KEY,
+                    );
+                    expect(reply).toBe("disconnected");
+                    expect(seen).toHaveLength(0);
+                } finally {
+                    await popup.close();
+                }
+            });
+
+            it("stores nothing for a key Semantic Scholar rejects", async function () {
+                answer = 403;
+                await save(KEY);
+                await waitForFeedback(
+                    "Semantic Scholar rejected this key. It was not saved.",
+                );
+                expect(
+                    await page.$eval("#s2-key-feedback", (el) => el.className),
+                ).toMatch(/is-error/);
+                expect(
+                    await page.$eval("#s2-key-feedback", (el) => el.className),
+                ).not.toMatch(/is-ok/);
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(seen).toHaveLength(1);
+                expect(seen[0].key).toBe(KEY);
+            });
+
+            it("refuses an invalid key without asking Semantic Scholar", async function () {
+                await save("a b");
+                await waitForFeedback("This is not a valid key. It was not saved.");
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(seen).toHaveLength(0);
+            });
+
+            it("saves a key it could not check, and says so", async function () {
+                answer = 500;
+                await save(KEY);
+                await waitForFeedback(
+                    "Key saved, but Semantic Scholar could not confirm it right now.",
+                );
+                expect(await storageGet("semanticScholarKey")).toBe(KEY);
+                expect(seen).toHaveLength(1);
+            });
+
+            it("says on load that a stored key was rejected (its fingerprint), not for another key's", async function () {
+                await storageSet({
+                    semanticScholarKey: KEY,
+                    semanticScholarKeyRejected: await sha256Hex(KEY),
+                });
+                await openOptions();
+                expect(await feedback()).toBe(
+                    "Semantic Scholar rejected this key, so PaperMemory no longer sends it. Save a new key or clear it.",
+                );
+                expect(await page.$eval("#s2-key-input", (el) => el.value)).toBe(KEY);
+                await storageSet({ semanticScholarKeyRejected: "0".repeat(64) });
+                await openOptions();
+                expect(await feedback()).toBe("");
+                expect(seen).toHaveLength(0);
+            });
+
+            const locked = () =>
+                page.evaluate(() => ({
+                    disabled: document.getElementById("s2-key-input").disabled,
+                    button: document.getElementById("save-s2-key").textContent.trim(),
+                }));
+
+            it("locks the input after an accepted save, and Edit unlocks it without writing storage", async function () {
+                await storageSet({ semanticScholarKey: "" });
+                await openOptions();
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+                await save(KEY);
+                await waitForFeedback("Key saved. Semantic Scholar accepted it.");
+                expect(await locked()).toEqual({ disabled: true, button: "Edit" });
+                expect(await page.$eval("#s2-key-input", (el) => el.value)).toBe(KEY);
+                await page.evaluate(() => {
+                    window.__writes = 0;
+                    window.__origSet = chrome.storage.local.set;
+                    chrome.storage.local.set = (...a) => (
+                        window.__writes++,
+                        window.__origSet.apply(chrome.storage.local, a)
+                    );
+                });
+                await page.click("#save-s2-key");
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+                expect(await page.evaluate(() => window.__writes)).toBe(0);
+                await page.evaluate(
+                    () => (chrome.storage.local.set = window.__origSet),
+                );
+                expect(await storageGet("semanticScholarKey")).toBe(KEY);
+            });
+
+            it("locks after a save the service could not confirm", async function () {
+                await storageSet({ semanticScholarKey: "" });
+                await openOptions();
+                answer = 500;
+                await save(KEY);
+                await waitForFeedback(
+                    "Key saved, but Semantic Scholar could not confirm it right now.",
+                );
+                expect(await locked()).toEqual({ disabled: true, button: "Edit" });
+            });
+
+            it("is locked on load with a stored key, unlocked when the key was rejected", async function () {
+                await storageSet({
+                    semanticScholarKey: KEY,
+                    semanticScholarKeyRejected: "",
+                });
+                await openOptions();
+                expect(await locked()).toEqual({ disabled: true, button: "Edit" });
+                await storageSet({ semanticScholarKeyRejected: await sha256Hex(KEY) });
+                await openOptions();
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+            });
+
+            it("stays unlocked after a rejected key", async function () {
+                await storageSet({ semanticScholarKey: "" });
+                await openOptions();
+                answer = 401;
+                await save(KEY);
+                await waitForFeedback(
+                    "Semantic Scholar rejected this key. It was not saved.",
+                );
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+            });
+
+            it("asks before Clear: Cancel keeps the key, Remove clears it and unlocks", async function () {
+                await storageSet({ semanticScholarKey: KEY });
+                await openOptions();
+                await page.click("#clear-s2-key");
+                await page.waitForSelector("#o-dialog[open]");
+                expect(
+                    await page.$eval("#o-dialog-title", (el) => el.textContent),
+                ).toBe("Remove your Semantic Scholar API key?");
+                await confirmDialog("");
+                expect(await storageGet("semanticScholarKey")).toBe(KEY);
+                expect(await locked()).toEqual({ disabled: true, button: "Edit" });
+                await page.click("#clear-s2-key");
+                await confirmDialog("ok");
+                await waitForFeedback("Key removed.");
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+            });
+
+            it("Clear removes the key and the rejected flag, and Save of an empty field does the same", async function () {
+                await storageSet({
+                    semanticScholarKey: KEY,
+                    semanticScholarKeyRejected: await sha256Hex(KEY),
+                });
+                await openOptions();
+                await page.click("#clear-s2-key");
+                await confirmDialog("ok");
+                await waitForFeedback("Key removed.");
+                expect(
+                    await page.$eval("#s2-key-feedback", (el) => el.className),
+                ).toMatch(/is-ok/);
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(await storageGet("semanticScholarKeyRejected")).toBe("");
+                expect(await page.$eval("#s2-key-input", (el) => el.value)).toBe("");
+                await storageSet({ semanticScholarKey: KEY });
+                await openOptions();
+                await unlock("s2-key");
+                await page.$eval("#s2-key-input", (el) => (el.value = ""));
+                await page.click("#save-s2-key");
+                await confirmDialog("ok");
+                await waitForFeedback("Key removed.");
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(seen).toHaveLength(0);
+            });
+
+            it("says so when storage fails, and Save and Clear work again", async function () {
+                await page.evaluate(() => {
+                    window.__set = chrome.storage.local.set;
+                    chrome.storage.local.set = () => Promise.reject(new Error("full"));
+                });
+                try {
+                    await save(KEY);
+                    await waitForFeedback("Could not save the key. Try again.");
+                    expect(
+                        await page.$eval("#s2-key-feedback", (el) => el.className),
+                    ).toMatch(/is-error/);
+                    expect(await page.$eval("#save-s2-key", (el) => el.disabled)).toBe(
+                        false,
+                    );
+                    expect(seen).toHaveLength(1); // checked, then not stored
+                    await page.$eval("#s2-key-feedback", (el) => (el.textContent = ""));
+                    await page.click("#clear-s2-key");
+                    await confirmDialog("ok");
+                    await waitForFeedback("Could not save the key. Try again.");
+                    expect(await page.$eval("#clear-s2-key", (el) => el.disabled)).toBe(
+                        false,
+                    );
+                    expect(await storageGet("semanticScholarKey")).toBe("");
+                } finally {
+                    // the next test seeds storage from this page
+                    await page.evaluate(
+                        () => (chrome.storage.local.set = window.__set),
+                    );
+                }
+            });
+
+            it("says so when the key cannot be sent for its check, and Save works again", async function () {
+                await page.evaluate(() => {
+                    window.__connect = chrome.runtime.connect;
+                    chrome.runtime.connect = () => {
+                        throw new Error("no port");
+                    };
+                });
+                try {
+                    await save(KEY);
+                    await waitForFeedback("Could not save the key. Try again.");
+                    expect(await page.$eval("#save-s2-key", (el) => el.disabled)).toBe(
+                        false,
+                    );
+                    expect(await storageGet("semanticScholarKey")).toBe("");
+                    expect(seen).toHaveLength(0);
+                } finally {
+                    await page.evaluate(
+                        () => (chrome.runtime.connect = window.__connect),
+                    );
+                }
+            });
+        });
+
+        describe("OpenAlex API key", function () {
+            const KEY = "test-key";
+            let workerCdp, seen, answer;
+            const feedback = () =>
+                page.$eval("#openalex-key-feedback", (el) => el.textContent.trim());
+            const waitForFeedback = (text) =>
+                page.waitForFunction(
+                    (t) =>
+                        document
+                            .querySelector("#openalex-key-feedback")
+                            .textContent.trim() === t,
+                    { timeout: 10000 },
+                    text,
+                );
+            const save = async (key) => {
+                await unlock("openalex-key");
+                await page.$eval("#openalex-key-input", (el) => (el.value = ""));
+                await page.type("#openalex-key-input", key);
+                await page.click("#save-openalex-key");
+            };
+
+            before(async function () {
+                // the key check is made by the service worker: answered here, never live
+                const worker = await browser.waitForTarget(
+                    (t) => t.type() === "service_worker",
+                );
+                workerCdp = await worker.createCDPSession();
+                await workerCdp.send("Fetch.enable", {
+                    patterns: [{ urlPattern: "https://api.openalex.org/*" }],
+                });
+                workerCdp.on("Fetch.requestPaused", (e) => {
+                    const { url, method, headers } = e.request;
+                    if (method !== "OPTIONS") {
+                        seen.push({ url, auth: headers.Authorization });
+                    }
+                    workerCdp
+                        .send("Fetch.fulfillRequest", {
+                            requestId: e.requestId,
+                            responseCode: method === "OPTIONS" ? 204 : answer,
+                            responseHeaders: [
+                                { name: "content-type", value: "application/json" },
+                                { name: "access-control-allow-origin", value: "*" },
+                                { name: "access-control-allow-headers", value: "*" },
+                            ],
+                            body: Buffer.from(
+                                method === "OPTIONS" ? "" : "{}",
+                            ).toString("base64"),
+                        })
+                        .catch(() => {});
+                });
+            });
+            beforeEach(() => {
+                seen = [];
+                answer = 200;
+            });
+            after(async function () {
+                await workerCdp?.send("Fetch.disable").catch(() => {});
+                await workerCdp?.detach().catch(() => {});
+            });
+
+            it("has a password field, Save and Clear, and a link to request a key", async function () {
+                expect(await page.$eval("#openalex-key-input", (el) => el.type)).toBe(
+                    "password",
+                );
+                expect(await visible("#save-openalex-key")).toBe(true);
+                expect(await visible("#clear-openalex-key")).toBe(true);
+                expect(
+                    await page.$eval("#openalex-key a.pm-out", (el) => el.href),
+                ).toBe("https://openalex.org/settings/api");
+            });
+
+            it("stores a key OpenAlex accepts, checked once on /rate-limit as a Bearer token", async function () {
+                // it was rejected before: saving it again clears its fingerprint
+                await storageSet({ openAlexKeyRejected: await sha256Hex(KEY) });
+                await save(KEY);
+                await waitForFeedback("Key saved. OpenAlex accepted it.");
+                expect(
+                    await page.$eval("#openalex-key-feedback", (el) => el.className),
+                ).toMatch(/is-ok/);
+                expect(await storageGet("openAlexKey")).toBe(KEY);
+                expect(await storageGet("openAlexKeyRejected")).toBe("");
+                expect(seen).toEqual([
+                    {
+                        url: "https://api.openalex.org/rate-limit",
+                        auth: `Bearer ${KEY}`,
+                    },
+                ]);
+                // the Semantic Scholar key is another one
+                expect(await storageGet("semanticScholarKey")).toBe("");
+            });
+
+            it("refuses a key check from another extension page", async function () {
+                const popup = await openPopup();
+                try {
+                    const reply = await popup.evaluate(
+                        (key) =>
+                            new Promise((resolve) => {
+                                const port = chrome.runtime.connect({
+                                    name: "PaperMemoryOpenAlexKeyCheck",
+                                });
+                                port.onMessage.addListener(resolve);
+                                port.onDisconnect.addListener(() =>
+                                    resolve("disconnected"),
+                                );
+                                port.postMessage({ key });
+                            }),
+                        KEY,
+                    );
+                    expect(reply).toBe("disconnected");
+                    expect(seen).toHaveLength(0);
+                } finally {
+                    await popup.close();
+                }
+            });
+
+            it("stores nothing for a key OpenAlex rejects", async function () {
+                await storageSet({ openAlexKey: "" });
+                answer = 401;
+                await save(KEY);
+                await waitForFeedback("OpenAlex rejected this key. It was not saved.");
+                expect(
+                    await page.$eval("#openalex-key-feedback", (el) => el.className),
+                ).toMatch(/is-error/);
+                expect(await storageGet("openAlexKey")).toBe("");
+                expect(seen).toHaveLength(1);
+            });
+
+            it("saves a key it could not check, and says so", async function () {
+                answer = 503;
+                await save(KEY);
+                await waitForFeedback(
+                    "Key saved, but OpenAlex could not confirm it right now.",
+                );
+                expect(await storageGet("openAlexKey")).toBe(KEY);
+                expect(seen).toHaveLength(1);
+            });
+
+            it("says on load that a stored key was rejected (its fingerprint)", async function () {
+                await storageSet({
+                    openAlexKey: KEY,
+                    openAlexKeyRejected: await sha256Hex(KEY),
+                });
+                await openOptions();
+                expect(await feedback()).toBe(
+                    "OpenAlex rejected this key, so PaperMemory no longer sends it. Save a new key or clear it.",
+                );
+                expect(await page.$eval("#openalex-key-input", (el) => el.value)).toBe(
+                    KEY,
+                );
+                expect(seen).toHaveLength(0);
+            });
+
+            it("Clear removes the key and the rejected flag", async function () {
+                await storageSet({
+                    openAlexKey: KEY,
+                    openAlexKeyRejected: await sha256Hex(KEY),
+                });
+                await openOptions();
+                await page.click("#clear-openalex-key");
+                await confirmDialog("ok");
+                await waitForFeedback("Key removed.");
+                expect(
+                    await page.$eval("#openalex-key-feedback", (el) => el.className),
+                ).toMatch(/is-ok/);
+                expect(await storageGet("openAlexKey")).toBe("");
+                expect(await storageGet("openAlexKeyRejected")).toBe("");
+                expect(await page.$eval("#openalex-key-input", (el) => el.value)).toBe(
+                    "",
+                );
+                expect(seen).toHaveLength(0);
+            });
+        });
+    });
+
+    describe("Contact email for Crossref", function () {
+        const feedback = () =>
+            page.$eval("#crossref-email-feedback", (el) => el.textContent.trim());
+        const save = async (email) => {
+            await unlock("crossref-email");
+            await page.$eval("#crossref-email-input", (el) => (el.value = ""));
+            await page.type("#crossref-email-input", email);
+            await page.click("#save-crossref-email");
+            await page.waitForFunction(
+                () =>
+                    document
+                        .querySelector("#crossref-email-feedback")
+                        .textContent.trim() !== "",
+            );
+        };
+        const clearFeedback = () =>
+            page.$eval("#crossref-email-feedback", (el) => (el.textContent = ""));
+
+        it("saves a valid email", async function () {
+            await save(" reader@example.com ");
+            expect(await feedback()).toBe("Email saved.");
+            expect(
+                await page.$eval("#crossref-email-feedback", (el) => el.className),
+            ).toMatch(/is-ok/);
+            expect(await storageGet("crossrefEmail")).toBe("reader@example.com");
+            expect(await page.$eval("#crossref-email-input", (el) => el.value)).toBe(
+                "reader@example.com",
+            );
+        });
+
+        it("rejects an invalid email and keeps the saved one", async function () {
+            await clearFeedback();
+            await save("not-an-email");
+            expect(await feedback()).toBe(
+                "This is not a valid email. It was not saved.",
+            );
+            expect(
+                await page.$eval("#crossref-email-feedback", (el) => el.className),
+            ).toMatch(/is-error/);
+            expect(
+                await page.$eval("#crossref-email-feedback", (el) => el.className),
+            ).not.toMatch(/is-ok/);
+            expect(await storageGet("crossrefEmail")).toBe("reader@example.com");
+        });
+
+        it("locks after a save, Edit unlocks, and it is locked on load", async function () {
+            const state = () =>
+                page.evaluate(() => ({
+                    disabled: document.getElementById("crossref-email-input").disabled,
+                    button: document
+                        .getElementById("save-crossref-email")
+                        .textContent.trim(),
+                }));
+            await clearFeedback();
+            await save("reader@example.com");
+            expect(await state()).toEqual({ disabled: true, button: "Edit" });
+            await page.click("#save-crossref-email");
+            expect(await state()).toEqual({ disabled: false, button: "Save" });
+            await openOptions();
+            expect(await state()).toEqual({ disabled: true, button: "Edit" });
+        });
+
+        it("asks before Clear: Cancel keeps the email", async function () {
+            await page.click("#clear-crossref-email");
+            await page.waitForSelector("#o-dialog[open]");
+            expect(await page.$eval("#o-dialog-title", (el) => el.textContent)).toBe(
+                "Remove your contact email for Crossref?",
+            );
+            await confirmDialog("");
+            expect(await storageGet("crossrefEmail")).toBe("reader@example.com");
+        });
+
+        it("Clear removes the email", async function () {
+            await clearFeedback();
+            await page.click("#clear-crossref-email");
+            await confirmDialog("ok");
+            await page.waitForFunction(
+                () =>
+                    document
+                        .querySelector("#crossref-email-feedback")
+                        .textContent.trim() === "Email removed.",
+            );
+            expect(
+                await page.$eval("#crossref-email-feedback", (el) => el.className),
+            ).toMatch(/is-ok/);
+            expect(await storageGet("crossrefEmail")).toBe("");
+            expect(await page.$eval("#crossref-email-input", (el) => el.value)).toBe(
+                "",
+            );
         });
     });
 

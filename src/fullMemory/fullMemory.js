@@ -363,7 +363,8 @@ const stillUnpublished = (id) => !!state.papers[id] && isUnpublished(state.paper
 
 // Find published version (the pane's Info) and a run's searches (checkPublication): each
 // paper's, kept here as the pane is drawn again: {state: "checking", provider, done} |
-// {state: "found", match, source} | {state: "none"} | {state: "failed", failed: [services]}
+// {state: "found", match, source} | {state: "none"} |
+// {state: "failed", failed: [services], reasons: {service: reason}}
 const publications = new Map();
 
 /**
@@ -389,7 +390,7 @@ const publicationHTML = (paper) => {
             <button type="button" class="pm-btn pm-btn-sm" data-act="apply">Apply</button>
             <button type="button" class="pm-btn pm-btn-ghost pm-btn-sm" data-act="dismiss">Dismiss</button>`;
     } else if (found?.state === "failed")
-        status = `Couldn’t reach ${escapeHtml(found.failed.join(", "))} — try again later`;
+        status = `${escapeHtml(found.failed.map((name) => `${name} ${found.reasons[name]}`).join(" · "))} — try again later`;
     else if (found?.state === "none") status = "No published version found";
     return {
         button,
@@ -951,8 +952,8 @@ const markReviewed = async (id) => saved(await memoryOp({ op: "release", id }));
 
 /**
  * A paper's search for its published version, the pane's or a run's: DBLP, CrossRef,
- * Semantic Scholar then OpenAlex, from this page (ui.busy is not held: the views follow the
- * Memory meanwhile). Its status is in `publications`, shown by the pane and the run's line;
+ * Semantic Scholar then OpenAlex, from this page (Semantic Scholar and OpenAlex through the background)
+ * (ui.busy is not held: the views follow the Memory meanwhile). Its status is in `publications`, shown by the pane and the run's line;
  * one search at a time per paper (asked again meanwhile: the same answer, nothing asked).
  * A paper deleted or given a venue meanwhile gets no result, nor one a run's Stop ended.
  * @param {string} id
@@ -974,10 +975,11 @@ const checkPublication = (id, signal) => {
     };
     status.done = (async () => {
         const result = await findPublished(state.papers[id], progress, { signal });
-        const { match, source, failed, stopped } = result;
+        const { match, source, failed, reasons, stopped } = result;
         if (stopped || !stillUnpublished(id)) publications.delete(id);
         else if (match) publications.set(id, { state: "found", match, source });
-        else if (failed.length) publications.set(id, { state: "failed", failed });
+        else if (failed.length)
+            publications.set(id, { state: "failed", failed, reasons });
         else publications.set(id, { state: "none" });
         show();
         return result;
@@ -1102,7 +1104,8 @@ const runKey = (key, id) => {
 // among them, one paper after the other (checkPublication: a paper the pane is checking is
 // not asked twice). It goes on whatever is shown meanwhile, and its line and proposals stay
 // until closed. {ids, index, current, running, checked, found, unchecked, streak, end,
-// stopper: AbortController, proposals: Map id -> {match, row}}
+// stopper: AbortController, proposals: Map id -> {match, row},
+// reasons: Map "service reason" -> papers not fully checked for it}
 let run = null;
 // every service failed for this many papers in a row: they are not answering, the run stops
 const RUN_FAILURES = 3;
@@ -1136,7 +1139,15 @@ const renderRunHead = () => {
         ? `Find published versions (${ui.selected.size} selected)`
         : "Find published versions";
     start.disabled = !!run?.running || !runTargets().length;
+    // proposals waiting: Accept is the primary action
+    start.classList.toggle("pm-btn-primary", !run?.proposals.size);
 };
+
+// the services whose limited requests an API key helps: [service, options row, "a Name"]
+const API_KEY_ROWS = [
+    ["semanticscholar.org", "s2-key", "a Semantic Scholar"],
+    ["openalex.org", "openalex-key", "an OpenAlex"],
+];
 
 /** The run's line: where it is (Stop) or how it ended (Close), Accept all with proposals */
 const renderRun = () => {
@@ -1157,6 +1168,19 @@ const renderRun = () => {
     $("m-pubrun-stop").disabled = run.stopper.signal.aborted;
     $("m-pubrun-close").hidden = run.running;
     $("m-pubrun-accept-all").hidden = !run.proposals.size;
+    // why papers were not fully checked: each service's reason, with its papers
+    const why = $("m-pubrun-why");
+    why.hidden = run.running || !run.reasons.size;
+    why.textContent = [...run.reasons]
+        .map(([reason, papers]) => `${reason} (${papers})`)
+        .join(" · ");
+    for (const [service, row, name] of API_KEY_ROWS) {
+        if (!run.reasons.has(`${service} limited requests`)) continue;
+        const link = document.createElement("a");
+        link.href = `/options.html#${row}`;
+        link.textContent = `Add ${name} API key`;
+        why.append(" · ", link);
+    }
 };
 
 /** A published version the run found: "Title → Venue Year via service [Accept] [Skip]" */
@@ -1231,6 +1255,7 @@ const startRun = async () => {
         checked: 0,
         found: 0,
         unchecked: 0, // no match, and a service failed
+        reasons: new Map(),
         streak: 0,
         end: "",
         stopper: new AbortController(),
@@ -1250,7 +1275,13 @@ const startRun = async () => {
         if (result.match && stillUnpublished(id)) {
             r.found++;
             addProposal(id, result);
-        } else if (!result.match && result.failed.length) r.unchecked++;
+        } else if (!result.match && result.failed.length) {
+            r.unchecked++;
+            for (const name of result.failed) {
+                const reason = `${name} ${result.reasons[name]}`;
+                r.reasons.set(reason, (r.reasons.get(reason) ?? 0) + 1);
+            }
+        }
         r.streak =
             result.failed.length === PUBLISHED_SERVICES.length ? r.streak + 1 : 0;
         if (r.streak === RUN_FAILURES) {
@@ -1266,7 +1297,7 @@ const startRun = async () => {
                 ? `Stopped · Checked ${r.checked} of ${ids.length}`
                 : `Checked ${r.checked}`,
             `${r.found} found`,
-            r.unchecked && `${r.unchecked} couldn’t be checked`,
+            r.unchecked && `${r.unchecked} not fully checked`,
         ]
             .filter(Boolean)
             .join(" · ");

@@ -146,6 +146,9 @@ export const prefsCheckDefaultFalse = [
  */
 export const prefsStorageKeys = [...prefsCheckNames, "pdfTitleFn"];
 
+// storage keys holding a Credential (see CONTEXT.md § Credential)
+export const CREDENTIAL_KEYS = ["syncPAT", "semanticScholarKey", "openAlexKey"];
+
 export const overrideDBLPVenues = {
     "J. Mach. Learn. Res.": "JMLR",
 };

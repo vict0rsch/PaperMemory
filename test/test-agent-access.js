@@ -13,12 +13,14 @@ import { sha256Hex, makeProvenance } from "@pmu/agentOps.js";
 
 describe("Agent access background", () => {
     describe("#filterStorageRequest", () => {
-        it("reports sync credentials, backups and Agent access keys absent", () => {
+        it("reports credentials, backups and Agent access keys absent", () => {
             expect(filterStorageRequest("get", "syncPAT")).toEqual([]);
             expect(
                 filterStorageRequest("get", [
                     "papers",
                     "syncPAT",
+                    "semanticScholarKey",
+                    "openAlexKey",
                     "syncId",
                     "syncState",
                     "syncTest",

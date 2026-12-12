@@ -483,21 +483,27 @@ const renderWarnings = () => {
     for (const [id, { status, after }] of Object.entries(run.disabled)) {
         const name = SOURCES.find((s) => s.id === id)?.name ?? id;
         const why = STATUS_TEXT[status] ? ` (${STATUS_TEXT[status]})` : "";
+        const reason =
+            status === "unreadable"
+                ? "its answer could not be read"
+                : `it answered with status ${status}${why}`;
         const note = document.createElement("div");
         note.className = "o-note b-warn";
         note.innerHTML = icon("alert");
         const span = document.createElement("span");
         span.textContent = run.running
-            ? `${name} is left out for the rest of this run: it answered with status ${status}${why}. `
-            : `${name} was left out after the ${ordinal(after)} entry: it answered with status ${status}${why}. `;
-        const link = document.createElement("a");
-        link.className = "pm-out";
-        link.href = HTTP_STATUS_URL;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.dataset.tip = "Open MDN's page about HTTP status codes";
-        link.textContent = "About HTTP status codes";
-        span.append(link);
+            ? `${name} is left out for the rest of this run: ${reason}. `
+            : `${name} was left out after the ${ordinal(after)} entry: ${reason}. `;
+        if (status !== "unreadable") {
+            const link = document.createElement("a");
+            link.className = "pm-out";
+            link.href = HTTP_STATUS_URL;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.dataset.tip = "Open MDN's page about HTTP status codes";
+            link.textContent = "About HTTP status codes";
+            span.append(link);
+        }
         note.append(span);
         box.append(note);
     }

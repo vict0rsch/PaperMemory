@@ -1,6 +1,6 @@
 // The BibMatcher page (src/entrypoints/bibMatcher, src/bibMatcher/bibMatcher.js) with mocked
 // answers (no live network): every web request (the page's and the background's: Google
-// Scholar) gets the test's answer, else the recorded one (test/data/preprint-matching.json),
+// Scholar, Semantic Scholar, OpenAlex) gets the test's answer, else the recorded one (test/data/preprint-matching.json),
 // else an empty 200 answer for its source.
 // Checks: preprint detection (arXiv, bioRxiv, medRxiv, ChemRxiv; others Unchanged), a preprint
 // never matched to itself, accept / reject / undo and Accept all / Reject all changing the

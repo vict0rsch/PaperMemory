@@ -23,6 +23,9 @@ const RSC = "RSC-DigitalDiscovery_d2dd00066k"; // 2022
 
 describe("Test PaperMemory fullMemory page", function () {
     let browser, pmURLs, testData, page;
+    // the matching services' answers for this test (answerServices): Semantic Scholar and
+    // OpenAlex are asked by the service worker, not by the page
+    let current = null;
     this.timeout(60000);
     this.slow(20000);
 
@@ -34,6 +37,51 @@ describe("Test PaperMemory fullMemory page", function () {
         testData = readJSON(`${root}/test/data/3-papers-memory.json`);
         testData[CG].tags = ["gan", "vision"];
         testData[JMLR].tags = ["optimization"];
+        // Semantic Scholar's and OpenAlex's requests come from the service worker: answer
+        // them here
+        const worker = await browser.waitForTarget(
+            (t) => t.type() === "service_worker",
+        );
+        const workerCdp = await worker.createCDPSession();
+        await workerCdp.send("Fetch.enable", {
+            patterns: [
+                { urlPattern: "https://api.semanticscholar.org/*" },
+                { urlPattern: "https://api.openalex.org/*" },
+            ],
+        });
+        workerCdp.on("Fetch.requestPaused", (e) => {
+            const url = e.request.url;
+            const host = new URL(url).host;
+            current?.asked.push(url);
+            const answer =
+                current?.answers[host] ?? current?.recorded[url] ?? NO_MATCH[host];
+            // a function answer gets the request; only abort() exists here
+            if (typeof answer === "function") {
+                const abort = () =>
+                    workerCdp
+                        .send("Fetch.failRequest", {
+                            requestId: e.requestId,
+                            errorReason: "Failed",
+                        })
+                        .catch(() => {});
+                return answer({ abort });
+            }
+            const body =
+                typeof answer.body === "string"
+                    ? answer.body
+                    : JSON.stringify(answer.body);
+            workerCdp
+                .send("Fetch.fulfillRequest", {
+                    requestId: e.requestId,
+                    responseCode: answer.status ?? 200,
+                    responseHeaders: [
+                        { name: "content-type", value: "application/json" },
+                        { name: "access-control-allow-origin", value: "*" },
+                    ],
+                    body: Buffer.from(body).toString("base64"),
+                })
+                .catch(() => {});
+        });
     });
 
     after(async function () {
@@ -41,6 +89,7 @@ describe("Test PaperMemory fullMemory page", function () {
     });
 
     afterEach(async function () {
+        current = null;
         await page?.close();
         page = null;
     });
@@ -851,7 +900,9 @@ describe("Test PaperMemory fullMemory page", function () {
         await page.click(`${row(JMLR)} .m-select`);
         await page.click('[data-bulk="untag"]');
         await page.waitForSelector("#o-dialog[open] .m-untag");
-        expect((await untagDialog()).groups).toEqual([["Tags", ["review 2/2", "gan 1/2"]]]);
+        expect((await untagDialog()).groups).toEqual([
+            ["Tags", ["review 2/2", "gan 1/2"]],
+        ]);
     });
 
     it("should report what the queue changed: a tag already removed elsewhere is not claimed, and nothing changed says so", async function () {
@@ -1203,6 +1254,7 @@ describe("Test PaperMemory fullMemory page", function () {
      */
     const answerServices = async (answers, recorded = {}) => {
         const asked = [];
+        current = { answers, recorded, asked };
         await page.setRequestInterception(true);
         page.on("request", (r) => {
             if (!/^https?:/.test(r.url())) return r.continue();
@@ -1348,7 +1400,7 @@ describe("Test PaperMemory fullMemory page", function () {
         expect((await stored()).papersRevision).toBe(before);
         // DBLP limits PaperMemory (429, asked again, then given up), the others find nothing
         answers["sparql.dblp.org"] = { status: 429, body: "" };
-        await find("Couldn’t reach dblp.org — try again later");
+        await find("dblp.org limited requests — try again later");
         // every service answers, none finds it
         delete answers["sparql.dblp.org"];
         await find("No published version found");
@@ -1770,6 +1822,96 @@ describe("Test PaperMemory fullMemory page", function () {
         });
         await page.click("#m-pubrun-close");
         expect((await runPanel()).shown).toBe(false);
+    });
+
+    it("should make Find published versions the primary button only while no proposal waits", async function () {
+        await open(1440, withPreprints());
+        await answerServices({}, RECORDED);
+        const primary = () =>
+            page.$eval("#m-pubrun-start", (b) =>
+                b.classList.contains("pm-btn-primary"),
+            );
+        await page.click("#m-unpublished");
+        expect(await primary()).toBe(true);
+        await page.click("#m-pubrun-start");
+        await runOver();
+        expect(await primary()).toBe(false);
+        await page.click("#m-pubrun-accept-all");
+        await page.waitForFunction(() => !document.querySelector(".m-pubrun-row"));
+        expect(await primary()).toBe(true);
+    });
+
+    it("should offer no Semantic Scholar API key when it did not limit requests", async function () {
+        // (before the test where it does: the background then asks it nothing for a minute)
+        await open(1440, withPreprints());
+        await answerServices({ "api.openalex.org": (r) => r.abort() });
+        await page.click("#m-unpublished");
+        await page.click("#m-pubrun-start");
+        await runOver();
+        expect(
+            await page.$eval("#m-pubrun-why", (el) => [
+                el.hidden,
+                el.textContent,
+                !!el.querySelector("a"),
+            ]),
+        ).toEqual([false, "openalex.org didn’t answer (2)", false]);
+    });
+
+    it("should say why papers were not fully checked, with the services' reasons, and offer a Semantic Scholar API key only when it limited requests", async function () {
+        // (the last asking Semantic Scholar: its 429 blocks the background for a minute)
+        await open(1440, withPreprints());
+        // Semantic Scholar limits PaperMemory, OpenAlex does not answer, no one finds anything
+        await answerServices({
+            "api.semanticscholar.org": { status: 429, body: "" },
+            "api.openalex.org": (r) => r.abort(),
+        });
+        const why = () =>
+            page.evaluate(() => {
+                const el = document.getElementById("m-pubrun-why");
+                return {
+                    hidden: el.hidden,
+                    text: el.textContent,
+                    href: el.querySelector("a")?.getAttribute("href") ?? null,
+                };
+            });
+        await page.click("#m-unpublished");
+        await page.click("#m-pubrun-start");
+        await runOver();
+        expect((await runPanel()).line).toBe(
+            "Checked 2 · 0 found · 2 not fully checked",
+        );
+        const limited = await why();
+        expect(limited.hidden).toBe(false);
+        expect(limited.text).toMatch(
+            /^semanticscholar\.org limited requests \(2\) · openalex\.org didn’t answer \(2\) · Add a Semantic Scholar API key$/,
+        );
+        expect(limited.href).toMatch(/options\.html#s2-key$/);
+    });
+
+    it("should offer an OpenAlex API key when it limited requests", async function () {
+        // (the last asking OpenAlex: its 429 blocks the background for a minute)
+        await open(1440, withPreprints());
+        await answerServices({
+            "api.semanticscholar.org": { status: 429, body: "" },
+            "api.openalex.org": { status: 429, body: "" },
+        });
+        await page.click("#m-unpublished");
+        await page.click("#m-pubrun-start");
+        await runOver();
+        const why = await page.evaluate(() => {
+            const el = document.getElementById("m-pubrun-why");
+            return {
+                text: el.textContent,
+                hrefs: [...el.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+            };
+        });
+        expect(why.text).toBe(
+            "semanticscholar.org limited requests (2) · openalex.org limited requests (2) · Add a Semantic Scholar API key · Add an OpenAlex API key",
+        );
+        expect(why.hrefs).toEqual([
+            "/options.html#s2-key",
+            "/options.html#openalex-key",
+        ]);
     });
 
     // Possible duplicates (their filter): pairs of records that may be one paper

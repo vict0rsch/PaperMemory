@@ -26,4 +26,4 @@ PaperMemory is the user's research paper library (their **Library**). These tool
 
 ## Tag rename hint
 
-The Project tag is fixed. You can rename or merge it in the options page, under Tags & matching → Tags. Agents keep applying the Project's original tag to new papers.
+The Project tag is fixed. You can rename or merge it in the options page, under Tags. Agents keep applying the Project's original tag to new papers.

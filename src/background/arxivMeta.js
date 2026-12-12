@@ -96,7 +96,7 @@ const parseArxivAtom = (atom) => {
 };
 
 /** A Retry-After header (delay-seconds or HTTP-date) in ms from now; NaN if unusable */
-const retryAfterMs = (value) =>
+export const retryAfterMs = (value) =>
     /^\s*\d+\s*$/.test(value ?? "")
         ? Number(value) * 1000
         : Date.parse(value) - Date.now();

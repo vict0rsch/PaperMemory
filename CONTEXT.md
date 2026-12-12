@@ -70,6 +70,12 @@ _Avoid_: arXiv enhancements, display
 The tab opened on first install to introduce PaperMemory and pick **Sources**.
 _Avoid_: welcome page, onboarding
 
+### Credentials
+
+**Credential**:
+A secret the user gives PaperMemory so it can authenticate to an outside service on their behalf: the GitHub token for Gist sync, a Semantic Scholar or OpenAlex API key. It stays in this browser profile and is sent only to its own service: never part of the **Memory**, an export, a backup or the Gist, and never readable by agents.
+_Avoid_: secrets store, vault, token (except GitHub's own term)
+
 ### Agent access
 
 **Agent access**:
@@ -177,6 +183,7 @@ _Avoid_: delete request, trash
 
 ## Flagged ambiguities
 
+- "secrets store" was used for where API keys live — resolved: there is no separate store; a **Credential** is a setting of this browser profile that PaperMemory never puts in the **Memory**, exports, backups or the Gist, and never shows to agents. A **Paired client**'s pairing secret is not a **Credential**: the user does not provide it, and PaperMemory keeps only its hash.
 - "save" vs **Store** — resolved: user-facing copy (UI, store listing, papermemory.org) says a paper is "saved to your **Memory**"; **Store** is the developer term for the pipeline stage (code, tests, contributing docs).
 - "parse or detect" was used as if interchangeable — resolved: **Detect**, **Parse**, and **Store** are distinct pipeline stages, and a storage-test timeout does not pinpoint which one failed.
 - "library" and "Memory" were both used for the stored papers — resolved: use **Memory** in the UI, user docs and everywhere a person is addressed; use **Library** only for the agent-facing endpoint, one browser profile's Memory addressed through its `libraryId` (`list_libraries`, the MCP server, the Native host, agent docs and code).
