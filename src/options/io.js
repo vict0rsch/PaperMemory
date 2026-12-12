@@ -1,4 +1,4 @@
-// Options page, "Import & export": full exports (same formats and file names as before),
+// Options page, "Data management": full exports (same formats and file names as before),
 // export by tag, import from a list of URLs, and the danger zone (replace the Memory from a
 // backup: a copy of the current Memory is downloaded first, then the user confirms).
 import { state } from "@pmu/config.js";

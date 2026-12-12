@@ -7,7 +7,7 @@ description: Add support for a new AI agent harness to PaperMemory's agent tools
 
 Supporting an agent (a harness: a coding agent, IDE or MCP client) means five things: `install` detects it and offers it in the checklist, registers the MCP server `papermemory` in its configuration, the two shipped skills reach a folder it reads (or the docs say they cannot), `uninstall` removes exactly what `install` did, and tests and docs cover it. Nothing in the MCP server, the Native host or the extension changes per agent.
 
-Read the [agent-access-development](../agent-access-development/SKILL.md) skill first: its invariants, version table, release checklist and verify list apply here, and this skill does not repeat them. Terms (Agent session, Paired client, Project folder): `CONTEXT.md` § Agent access.
+Read the [agent-access-development](../agent-access-development/SKILL.md) skill first: its invariants, version table, release steps (`RELEASING.md`) and verify list apply here, and this skill does not repeat them. Terms (Agent session, Paired client, Project folder): `CONTEXT.md` § Agent access.
 
 ## Research the agent first
 
@@ -63,7 +63,7 @@ Answer each question from the agent's own docs or installed code, and write the 
     - `agent/skills/papermemory-setup/SKILL.md`: add the agent's read-only list command (if it has one) next to `claude mcp list`, `codex mcp list`.
    Check: every hit of `git grep -n "Oh-My-Pi\|opencode"` that lists the agents also names the new one.
 9. Update `system-architecture.md` only if its agent list or skill folders change (today the diagram says "Claude Code, Codex, ..."). Otherwise state in the PR that no architecture update is needed.
-10. Do not change `agent/package.json` `version` or `HOST_VERSION`: that happens at a release ([agent-access-development](../agent-access-development/SKILL.md) § Release checklist).
+10. Do not change `agent/package.json` `version` or `HOST_VERSION`: that happens at a release ([RELEASING.md](../../../RELEASING.md)).
 11. Verify by hand with the real agent, with the maintainer's OK, in a project folder: `node agent/dist/cli.mjs install` (see `agent/README.md` § Testing a development build), start the agent there, ask it to "connect to PaperMemory", call `get_project`, and note its `source` (`roots` or `cwd`) and the client name PaperMemory shows. Put both in the PR and in the "What is tested" row.
 
 ## Worked example: Oh-My-Pi

@@ -150,7 +150,7 @@ BibMatcher never changes your Memory. See also [Preprint matching](features.md#p
 
 ![The options page](assets/options-page.png){ align=right .advanced-screenshot }
 
-The options page holds every setting, in six groups: General, Capture & sources, Tags & matching, Import & export, Sync, and Keyboard shortcuts. A search field at the top filters the settings.
+The options page holds every setting, in seven groups: General, Capture & sources, Tags, Preprint matching, Data management, Sync, and Keyboard shortcuts. A search field at the top filters the settings.
 
 To open it, click _All options_ in popup Settings, or right-click the PaperMemory icon in the toolbar and choose _Options_.
 

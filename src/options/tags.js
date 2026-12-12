@@ -1,4 +1,4 @@
-// Options page, "Tags & matching": auto-tagging rules (storage "autoTags", same format as
+// Options page, "Tags": auto-tagging rules (storage "autoTags", same format as
 // before: [{id, title, authors, tags}]) with a live "N papers" count, and the tag manager
 // (rename, merge, delete, near-duplicate notice).
 import { state } from "@pmu/config.js";

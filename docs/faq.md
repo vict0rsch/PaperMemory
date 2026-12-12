@@ -32,7 +32,7 @@ In your browser's extension storage. There is no PaperMemory account and no Pape
 
 ### How can I export all or some papers?
 
-On the options page, under [Import & export](configuration.md#import-export), you can export:
+On the options page, under [Data management](configuration.md#data-management), you can export:
 
 - your whole Memory as a `.json` backup,
 - your whole bibliography as a `.bib` file, or as JSON,
@@ -64,7 +64,7 @@ Yes. On the options page, under [Capture](configuration.md#capture), turn off th
 
 PaperMemory keeps a copy of your Memory every week, in your browser, and keeps up to six. It also keeps a copy before each update that changes how papers are stored (the last five). To go back to one:
 
-1. Open the [options page](configuration.md#options-page), under [Import & export](configuration.md#import-export).
+1. Open the [options page](configuration.md#options-page), under [Data management](configuration.md#data-management).
 2. In _Automatic backups_, click _Download_ next to the copy you want.
 3. Use _Replace your Memory from a backup_ and choose the file you downloaded. A copy of your current Memory is downloaded first.
 

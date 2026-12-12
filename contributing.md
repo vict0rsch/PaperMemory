@@ -317,6 +317,8 @@ The repo has five workflow files under `.github/workflows/`:
 
 ### Submitting to the stores (`submit.yml`)
 
+The full release steps (version bump, checks, dry run, agent tools) are in [`RELEASING.md`](RELEASING.md); this section is the workflow reference.
+
 This workflow submits to the Chrome Web Store and Firefox Add-ons via [`wxt submit`](https://wxt.dev/guide/essentials/publishing.html). **It only runs when triggered manually** — there is no automatic submission on release, so publishing to the stores is always a deliberate act.
 
 **What it does on every run, in order:**
