@@ -913,6 +913,20 @@ export const cutAuthors = (text, maxLen, separator) => {
     return cutAuthors;
 };
 
+// the background's message handler, when the caller is the background itself
+let localBackgroundHandler = null;
+
+/**
+ * Make sendMessageToBackground call the background's message handler directly. A
+ * context never receives its own runtime messages: the Firefox background page sets
+ * it to parse papers for Agent access.
+ * @param {function|null} fn The handler (payload, sender, sendResponse), or null to
+ * send runtime messages again
+ */
+export const setLocalBackgroundHandler = (fn) => {
+    localBackgroundHandler = fn;
+};
+
 /**
  * Promise wrapper around content script => background script message passing
  * @param {object} payload Data to transfer to the background script
@@ -920,6 +934,10 @@ export const cutAuthors = (text, maxLen, separator) => {
  */
 export const sendMessageToBackground = (payload) =>
     new Promise((resolve) => {
+        if (localBackgroundHandler) {
+            localBackgroundHandler(payload, { id: chrome.runtime.id }, resolve);
+            return;
+        }
         chrome.runtime.sendMessage(payload, (response) => {
             resolve(response);
         });
@@ -1039,7 +1057,7 @@ export const arxivIdFromPaperID = (paperId) =>
 export const cleanStr = (str) => str.replace(/[^a-zA-Z0-9 ]/g, "");
 
 /**
- * Returns the ArXiv ID for a URL from: arxiv.org, alphaxiv.org, ar5iv.labs.arxiv.org, huggingface.co/papers/
+ * Returns the ArXiv ID for a URL from: arxiv.org (abs, pdf, html), alphaxiv.org, ar5iv.labs.arxiv.org, huggingface.co/papers/
  * @param {string} url The URL to parse
  * @returns {string} ArXiv ID
  */
@@ -1053,7 +1071,7 @@ export const arxivIdFromURL = (url) =>
             : url.includes("huggingface.co/papers/")
               ? url.split("huggingface.co/papers/")[1].match(/\d+\.\d+/)[0]
               : noParamUrl(url)
-                    .replace("/abs/", "/pdf/")
+                    .replace(/\/(abs|html)\//, "/pdf/")
                     .split("/pdf/")[1]
                     .replace(".pdf", "")
                     .split("v")[0]

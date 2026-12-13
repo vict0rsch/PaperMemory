@@ -1,4 +1,3 @@
-import "@pm/shared/js/jquery-setup.js";
 import "@pm/content_scripts/content_script.css";
 import { initContentScript } from "@pm/content_scripts/content_script.js";
 

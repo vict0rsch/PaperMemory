@@ -85,6 +85,13 @@ When a published version is found:
 
 A preprint record (arXiv, bioRxiv, medRxiv, ChemRxiv) is never taken as the published version. Every service requires an exact title match, after ignoring case and punctuation.
 
+You can also look for published versions yourself, in the [full-page Memory](getting-started.md#full-page-memory). Its _Unpublished_ filter, in the side bar, lists the papers with no venue yet (_Find published versions of preprints_ in the options page opens it):
+
+- _Find published versions_, above the list, checks the papers listed, or those you selected, one after the other: DBLP, CrossRef, Semantic Scholar and OpenAlex are asked in turn, for at most 30 seconds per paper. Each published version found is listed with _Accept_ and _Skip_, and _Accept all_ saves them all at once. _Stop_ ends the check once the service being asked answers (a paper already being checked from its panel finishes first, up to 30 seconds). The check also stops by itself when every service fails for 3 papers in a row. At the end, it says how many papers it checked, how many published versions it found, and how many papers could not be fully checked (a service did not answer).
+- For one paper, _Find published version_ in its Info section shows the venue found with _Apply_ and _Dismiss_.
+
+Nothing changes until you accept or apply a published version: PaperMemory then saves its venue, its BibTeX, its year, and a note and a DOI if the paper has none. When a service cannot be reached (no answer, or it limits PaperMemory's requests), PaperMemory says so: try again later.
+
 ??? example "How each service is used"
 
     All services are queried at the same time. The first one in this order that finds a match is used.
@@ -127,6 +134,18 @@ A preprint record (arXiv, bioRxiv, medRxiv, ChemRxiv) is never taken as the publ
 
 [BibMatcher](getting-started.md#bibmatcher) uses the same services to update the preprints of a `.bib` file.
 
+## Possible duplicates
+
+A paper can still end up twice in your Memory, for instance its preprint and its published version saved before PaperMemory could tell they are the same paper. In the [full-page Memory](getting-started.md#full-page-memory), the _Possible duplicates_ filter in the side bar lists the pairs of papers that have the same DOI, the same arXiv id, or the same title (ignoring case, punctuation, accents and the articles "the", "a", "an") and years at most 3 apart when both are known. It appears when there is at least one pair.
+
+Each pair shows both papers (title, venue or source and year, authors, when they were added, visits) and the one it keeps: the published one, else the preprint, else a website's page; then the one you visited most, else the first one added. The swap button (⇄) keeps the other one. Papers linked through one another (a preprint, its published version and a website's page of it, say) are listed as one pair fewer than there are papers, each against the paper they all go into.
+
+- _Merge_ keeps that paper, with the tags, notes, projects, code links and visits of both, and the other's venue, DOI, BibTeX and year where it has none; then removes the other one. An agent's `to-delete` flag on the removed paper is not kept (its reason stays in the note). Opening the removed paper's page later, in this browser, counts as a visit of the kept one.
+- _Not duplicates_ sets the pair aside for good. This is saved in your Memory, so it goes with your exports, backups and Gist sync.
+- _Merge all_ merges the pairs shown (at most 100 at a time), each as shown. A copy of your Memory is saved to your downloads first, and nothing is merged unless your browser saved it. A pair that changed in the meantime, for instance set aside in another window, is left as it is.
+
+A merge cannot be undone, except by restoring a copy of your Memory (see [Are there data backups?](faq.md#are-there-data-backups)). Both papers are back then, and their pages lead to each of them again.
+
 ## Adding any website
 
 ![The popup on a page that is not a paper](assets/add-website.png){ .popup-display }
@@ -158,7 +177,7 @@ Each paper can have one code link. Add it by hand when you edit a paper (++e++),
 
 - Copy one paper's BibTeX from the popup with ++b++ or its BibTeX button. ++m++ copies a Markdown link, ++h++ a rich link and ++c++ the URL.
 - In the [full-page Memory](getting-started.md#full-page-memory), select several papers to copy their BibTeX or download it as a `.bib` file.
-- On the [options page](configuration.md#import-export), export your whole Memory as BibTeX, or only the papers that have any or all of a set of tags, as `.bib` or `.json`.
+- On the [options page](configuration.md#data-management), export your whole Memory as BibTeX, or only the papers that have any or all of a set of tags, as `.bib` or `.json`.
 - [BibMatcher](getting-started.md#bibmatcher) takes a `.bib` file and proposes the published version of each preprint (arXiv, bioRxiv, medRxiv, ChemRxiv). You accept or reject every change, and your citation keys can be kept.
 
 ![Import and export on the options page](assets/options-data.png)

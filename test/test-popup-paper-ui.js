@@ -18,6 +18,8 @@ import {
     verifyElementClickable,
     setPreferencesAndReload,
     verifyPageNavigation,
+    stubPairingRequests,
+    notifyPairingChanged,
 } from "./browser.js";
 
 import {
@@ -616,6 +618,81 @@ describe("Test PaperMemory Popup UI - Known Paper Page", function () {
             expect(all).toMatch(/Alexei A\. Efros · 2017$/);
         });
 
+        it("should mark a paper an agent added in the status line, and release nothing by showing it", async function () {
+            // noon UTC: 20 Nov from UTC-12 to UTC+11
+            const provenance = {
+                clientId: "client-1",
+                clientName: "Claude Code",
+                sessionHash: "s".repeat(64),
+                projectHash: "h".repeat(64),
+                projectLabel: "GAN survey",
+                addedAt: "2026-11-20T12:00:00.000Z",
+                reason: "The CycleGAN baseline",
+            };
+            const added = structuredClone(testData);
+            added[arxivPaperId].provenance = provenance;
+            await setStorage(PMPage, "papers", added);
+            await setupPopupWithMockedTab(PMPage, arxivPaperUrl, arxivPaperId);
+            const label = "Added by Claude Code for project GAN survey on 20 Nov 2026";
+            expect(
+                await PMPage.$eval(
+                    "#popup-paper-main .pm-pv-status .pm-agent",
+                    (el) => [
+                        el.getAttribute("role"),
+                        el.getAttribute("aria-label"),
+                        el.dataset.tip,
+                        el.classList.contains("is-released"),
+                    ],
+                ),
+            ).toEqual(["img", label, label, false]);
+            expect((await getMemoryPapers(PMPage))[arxivPaperId].provenance).toEqual(
+                provenance,
+            );
+            // a paper no agent added: no badge
+            await setStorage(PMPage, "papers", testData);
+            await setupPopupWithMockedTab(PMPage, arxivPaperUrl, arxivPaperId);
+            expect(await PMPage.$("#popup-paper-main .pm-agent")).toBeNull();
+        });
+
+        it("should fade the badge when an edit releases the Provenance, without reopening, and say who added the paper in the Info panel", async function () {
+            const added = structuredClone(testData);
+            added[arxivPaperId].provenance = {
+                clientId: "client-1",
+                clientName: "Claude Code",
+                sessionHash: "s".repeat(64),
+                projectHash: "h".repeat(64),
+                projectLabel: "GAN survey",
+                addedAt: "2026-11-20T12:00:00.000Z",
+                reason: "The CycleGAN baseline",
+            };
+            await setStorage(PMPage, "papers", added);
+            await setupPopupWithMockedTab(PMPage, arxivPaperUrl, arxivPaperId);
+            const badge = () =>
+                PMPage.$eval("#popup-paper-main .pm-agent", (el) =>
+                    el.classList.contains("is-released"),
+                );
+            expect(await badge()).toBe(false);
+            // the Info panel, reachable by keyboard, has the row too (text only)
+            await PMPage.click("#popup-info-button");
+            expect((await infoPanel()).fields["Added by"]).toBe(
+                "Claude Code · project GAN survey",
+            );
+            await PMPage.click("#popup-info-button");
+            // an edit here (favourite): released, the badge is quieter without reopening
+            await PMPage.click(`[id="checkFavorite--${arxivPaperId}"]`);
+            await PMPage.waitForFunction(() =>
+                document
+                    .querySelector("#popup-paper-main .pm-agent")
+                    ?.classList.contains("is-released"),
+            );
+            expect(
+                (await getMemoryPapers(PMPage))[arxivPaperId].provenance.releasedAt,
+            ).toEqual(expect.any(String));
+            expect(
+                await PMPage.$eval("#popup-paper-main .pm-agent", (el) => el.dataset.tip),
+            ).toBe("Added by Claude Code for project GAN survey on 20 Nov 2026");
+        });
+
         it("should open the Info panel from the status line's ⓘ and close it on a second click or outside", async function () {
             await setupPopupWithMockedTab(PMPage, arxivPaperUrl, arxivPaperId);
             expect(await infoPanel()).toBe(null);
@@ -964,6 +1041,164 @@ describe("Test PaperMemory Popup UI - Known Paper Page", function () {
             await verifySelectorExists("#manual-trigger-btn", PMPage);
 
             await setStorage(PMPage, "papers", testData);
+        });
+    });
+
+    describe("Agent pairing banner", function () {
+        // the background's pairing requests are stubbed in the page (stubPairingRequests):
+        // it keeps them only while an agent's connection is open
+        it("shows the agents waiting for the user's OK in both views, kept current, and opens Agent access", async function () {
+            // a client's name is its own: markup and a right-to-left override stay text
+            const hostile = "<img src=x onerror=alert(1)>‮evil";
+            const page = await browser.newPage();
+            const banner = () =>
+                page.$eval("#pairing-banner", (el) => ({
+                    title: el.querySelector("b").textContent,
+                    help: el.querySelector("div").lastChild.textContent,
+                    images: el.querySelectorAll("img").length,
+                    shown: el.getClientRects().length > 0,
+                }));
+            const waitForTitle = (title) =>
+                page.waitForFunction(
+                    (title) =>
+                        document.querySelector("#pairing-banner b")?.textContent ===
+                        title,
+                    { timeout: 5000 },
+                    title,
+                );
+            try {
+                await page.evaluateOnNewDocument(stubPairingRequests, [
+                    { requestId: "request-1", clientName: hostile, requestedAt: 1 },
+                    { requestId: "request-2", clientName: "Codex", requestedAt: 2 },
+                ]);
+                await page.goto(pmURLs.popupURL, { waitUntil: "networkidle0" });
+                await page.waitForFunction(() => window.__pmPopupReady === true, {
+                    timeout: 10000,
+                });
+                await page.waitForSelector("#pairing-banner");
+                expect(await banner()).toEqual({
+                    title: `${hostile} and 1 other agent are waiting for your OK`,
+                    help: "Allow or deny them in PaperMemory's options (click here)",
+                    images: 0,
+                    shown: true,
+                });
+                // above the paper view and above the Memory tab
+                for (const [tab, memoryOpen] of [
+                    ["#tab-paper", false],
+                    ["#tab-memory", true],
+                ]) {
+                    await page.click(tab);
+                    await page.waitForFunction(
+                        (memoryOpen) =>
+                            document
+                                .getElementById("pm-shell")
+                                .classList.contains("pm-mem-open") === memoryOpen,
+                        { timeout: 5000 },
+                        memoryOpen,
+                    );
+                    expect((await banner()).shown).toBe(true);
+                }
+                // the first request ended: the background says the list changed
+                await page.evaluate(() => window.__pairing.requests.shift());
+                await notifyPairingChanged(browser);
+                await waitForTitle("Codex is waiting for your OK");
+                expect((await banner()).help).toBe(
+                    "Allow or deny it in PaperMemory's options (click here)",
+                );
+                // none left
+                await page.evaluate(() => (window.__pairing.requests = []));
+                await notifyPairingChanged(browser);
+                await page.waitForFunction(
+                    () => !document.getElementById("pairing-banner"),
+                    { timeout: 5000 },
+                );
+                // a new one: a click opens the options page on Agent access
+                await page.evaluate(() => {
+                    window.__pairing.requests = [
+                        {
+                            requestId: "request-3",
+                            clientName: "Gemini",
+                            requestedAt: 3,
+                        },
+                    ];
+                });
+                await notifyPairingChanged(browser);
+                await waitForTitle("Gemini is waiting for your OK");
+                const opened = browser.waitForTarget(
+                    (t) =>
+                        t.type() === "page" &&
+                        t.url().endsWith("/options.html#agent-access"),
+                    { timeout: 10000 },
+                );
+                await page.click("#pairing-banner");
+                await (await (await opened).page())?.close();
+            } finally {
+                await page.close();
+            }
+        });
+
+        it("keeps a long name, and one with stacked marks, inside the banner, clear of its last line", async function () {
+            const long = "W".repeat(64);
+            const stacked = `Z${"\u0351\u0352\u0353\u0354\u0355\u0356".repeat(8)}algo`;
+            const page = await browser.newPage();
+            const layout = () =>
+                page.$eval("#pairing-banner", (banner) => {
+                    const box = (el) => el.getBoundingClientRect().toJSON();
+                    const title = banner.querySelector("b");
+                    const help = document.createRange();
+                    help.selectNode(title.parentElement.lastChild);
+                    return {
+                        banner: box(banner),
+                        slot: box(banner.parentElement),
+                        title: box(title),
+                        help: help.getBoundingClientRect().toJSON(),
+                        // what a mark draws beyond the title's box is not shown
+                        clipped: [banner, title].every(
+                            (el) => getComputedStyle(el).overflow === "hidden",
+                        ),
+                        fits:
+                            document.documentElement.scrollWidth <=
+                            document.documentElement.clientWidth,
+                    };
+                });
+            try {
+                await page.evaluateOnNewDocument(stubPairingRequests, [
+                    { requestId: "request-1", clientName: long, requestedAt: 1 },
+                ]);
+                await page.goto(pmURLs.popupURL, { waitUntil: "networkidle0" });
+                await page.waitForFunction(() => window.__pmPopupReady === true, {
+                    timeout: 10000,
+                });
+                await page.waitForSelector("#pairing-banner");
+                for (const name of [long, stacked]) {
+                    if (name === stacked) {
+                        await page.evaluate((clientName) => {
+                            window.__pairing.requests = [
+                                { requestId: "request-2", clientName, requestedAt: 2 },
+                            ];
+                        }, stacked);
+                        await notifyPairingChanged(browser);
+                        await page.waitForFunction(
+                            (title) =>
+                                document.querySelector("#pairing-banner b")
+                                    ?.textContent === title,
+                            { timeout: 5000 },
+                            `${stacked} is waiting for your OK`,
+                        );
+                    }
+                    const { banner, slot, title, help, clipped, fits } = await layout();
+                    expect(clipped).toBe(true);
+                    expect(fits).toBe(true);
+                    expect(banner.right).toBeLessThanOrEqual(slot.right);
+                    expect(title.left).toBeGreaterThanOrEqual(banner.left);
+                    expect(title.right).toBeLessThanOrEqual(banner.right);
+                    expect(title.top).toBeGreaterThanOrEqual(banner.top);
+                    expect(help.top).toBeGreaterThanOrEqual(title.bottom);
+                    expect(help.bottom).toBeLessThanOrEqual(banner.bottom);
+                }
+            } finally {
+                await page.close();
+            }
         });
     });
 });

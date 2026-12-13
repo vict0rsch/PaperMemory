@@ -1,6 +1,7 @@
-// Options page: one page, six groups, a sticky side nav with
+// Options page: one page, seven groups, a sticky side nav with
 // a settings search. Every pref is written with updatePrefs (same keys as the popup menu);
-// sections live in tags.js, io.js and syncSettings.js.
+// sections live in tags.js, io.js, syncSettings.js, apiKeySettings.js and
+// agentAccessUI.js.
 import {
     getPrefs,
     updatePrefs,
@@ -10,16 +11,8 @@ import {
     onPapersChange,
 } from "@pmu/data.js";
 import { state, prefsCheckDefaultFalse } from "@pmu/config.js";
-import { memoryOp } from "@pmu/memoryQueue.js";
-import { log, logError } from "@pmu/functions.js";
-import {
-    tryDBLP,
-    tryCrossRef,
-    trySemanticScholar,
-    tryOpenAlex,
-    validDoi,
-} from "@pmu/preprintMatching.js";
-import { initSyncAndState, pushToRemote } from "@pmu/sync.js";
+import { log } from "@pmu/functions.js";
+import { initSyncAndState } from "@pmu/sync.js";
 import { paintIcons } from "@pm/popup/js/icons.js";
 import { setupTooltips } from "@pm/popup/js/tooltip.js";
 import { loadShortcuts, openShortcutSettings } from "@pm/popup/js/shortcuts.js";
@@ -28,6 +21,8 @@ import { setupSources } from "@pm/shared/js/sourcePicker.js";
 import { setupTags, refreshTags, tagsAreBusy } from "@pm/options/tags.js";
 import { setupIO, refreshIO } from "@pm/options/io.js";
 import { setupSync } from "@pm/options/syncSettings.js";
+import { setupApiKeys, setupCrossrefEmail } from "@pm/options/apiKeySettings.js";
+import { setupAgentAccess } from "@pm/options/agentAccessUI.js";
 
 const $ = (id) => document.getElementById(id);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -235,160 +230,6 @@ const setupPrefs = async () => {
     });
 };
 
-// -------------------------------
-// -----  Preprint matching  -----
-// -------------------------------
-
-let preprints = [];
-
-const findPreprints = () =>
-    state.sortedPapers
-        .filter((paper) => !paper.venue && paper.source !== "website")
-        .map((value) => ({ value, sort: Math.random() })) // randomize
-        .sort((a, b) => a.sort - b.sort)
-        .map(({ value }) => value);
-
-let matching = false; // a check is running: its button stays disabled
-
-const showPreprintCount = () => {
-    preprints = findPreprints();
-    const n = preprints.length;
-    $("start-matching").textContent = `Check ${plural(n, "preprint")}`;
-    $("preprints-help").textContent = n
-        ? `${plural(n, "paper")} ${n === 1 ? "has" : "have"} no publication venue yet.`
-        : "Every paper has a publication venue.";
-    $("start-matching").disabled = n === 0 || matching;
-};
-
-/** Writes the accepted changes on the paper as stored now (not a stale copy) */
-const registerUpdate = async (update) => {
-    const id = update.paper.id;
-    const fields = Object.fromEntries(
-        Object.entries(update).filter(([k, v]) => k !== "paper" && v),
-    );
-    // a paper deleted meanwhile is not re-created (patch of an unknown id: no-op)
-    const answer = await memoryOp({ op: "patch", id, fields });
-    if (!answer.ok) return false;
-    pushToRemote(); // the gist follows; the proposal is done once saved here
-    return true;
-};
-
-const UPDATE_LABELS = {
-    venue: "Venue",
-    venueFull: "Full venue",
-    year: "Year",
-    note: "Note",
-    doi: "DOI",
-    codeLink: "Code",
-};
-
-const addPreprintUpdate = (update) => {
-    const item = document.createElement("div");
-    item.className = "o-update";
-    const title = document.createElement("div");
-    title.className = "pm-row-label";
-    title.textContent = update.paper.title;
-    const dl = document.createElement("dl");
-    for (const [k, v] of Object.entries(update)) {
-        if (k === "paper" || !v) continue;
-        const dt = document.createElement("dt");
-        dt.textContent = UPDATE_LABELS[k] ?? (k === "bibtex" ? "BibTeX" : k);
-        const dd = document.createElement("dd");
-        dd.textContent = k === "bibtex" ? "Updated with the publication" : v;
-        if (k === "bibtex") dd.title = v;
-        dl.append(dt, dd);
-    }
-    const btns = document.createElement("div");
-    btns.className = "o-btns";
-    const ok = document.createElement("button");
-    ok.type = "button";
-    ok.className = "pm-btn pm-btn-primary pm-btn-sm";
-    ok.textContent = "Accept";
-    ok.addEventListener("click", async () => {
-        ok.disabled = true;
-        if (await registerUpdate(update)) return item.remove();
-        ok.disabled = false;
-        ok.textContent = "Couldn’t save — try again"; // the proposal stays
-    });
-    const skip = document.createElement("button");
-    skip.type = "button";
-    skip.className = "pm-btn pm-btn-ghost pm-btn-sm";
-    skip.textContent = "Skip";
-    skip.addEventListener("click", () => item.remove());
-    btns.append(ok, skip);
-    const text = document.createElement("div");
-    text.className = "pm-row-text";
-    text.append(title, dl);
-    item.append(text, btns);
-    $("updates-to-confirm").append(item);
-};
-
-// in order; the first one that finds a publication wins
-const MATCHERS = [
-    ["dblp.org", tryDBLP],
-    ["crossref.org", tryCrossRef],
-    ["semanticscholar.org", trySemanticScholar],
-    ["openalex.org", tryOpenAlex],
-];
-
-let progressHTML = null; // the progress line, replaced by the result when done
-
-const startMatching = async () => {
-    const papers = preprints;
-    matching = true;
-    // a second check: the progress line again (the first one ended with its result)
-    progressHTML ??= $("matching-status").innerHTML;
-    $("matching-status").innerHTML = progressHTML;
-    $("start-matching").disabled = true;
-    $("updates-to-confirm").textContent = "";
-    $("matching-progress-container").hidden = false;
-    $("matching-status-total").textContent = papers.length;
-    const bar = $("manual-parsing-progress-bar");
-    const provider = (name) => ($("matching-status-provider").textContent = name);
-    let failed = null;
-    try {
-        for (const [idx, paper] of papers.entries()) {
-            $("matching-status-index").textContent = idx + 1;
-            $("matching-status-title").textContent = paper.title;
-            bar.style.width = `${(idx / papers.length) * 100}%`;
-            for (const [name, tryMatch] of MATCHERS) {
-                provider(name);
-                const match = await tryMatch(paper);
-                if (!match?.venue) continue;
-                const { venue, venueFull, bibtex, doi } = match;
-                addPreprintUpdate({
-                    venue,
-                    venueFull,
-                    // the publication's year (saved with the rest, in one operation)
-                    year:
-                        match.year &&
-                        String(match.year) !== String(paper.year) &&
-                        String(match.year),
-                    note: !paper.note && match.note,
-                    bibtex,
-                    doi: !paper.doi && validDoi(doi),
-                    paper,
-                });
-                break;
-            }
-        }
-    } catch (error) {
-        failed = error;
-        logError("[preprints]", error);
-    } finally {
-        // whatever happened, the check is over: the button and the status follow
-        bar.style.width = "100%";
-        matching = false;
-        showPreprintCount();
-        const found = $("updates-to-confirm").children.length;
-        $("matching-status").textContent = failed
-            ? `Stopped: ${failed.message ?? failed}. ${plural(found, "paper")} to review below.`
-            : found
-              ? `Done. ${plural(found, "paper")} to review below.`
-              : "Done. No published version found.";
-    }
-};
-
 // --------------------------
 // -----  Memory changes -----
 // --------------------------
@@ -406,7 +247,6 @@ const refreshMemoryViews = (fields = null) => {
         const n = state.sortedPapers.length;
         $("memory-size").textContent = `${plural(n, "paper")} in your Memory. `;
     }
-    if (any("+", "-", "venue", "source")) showPreprintCount();
     if (any("+", "-", "tags")) refreshIO();
     const tags = any("+", "-", "tags");
     const rules = any("+", "-", "title", "author");
@@ -441,14 +281,17 @@ const followMemoryChanges = () => {
     setupTooltips();
     setupTopbar("options");
     setupNavAndSearch();
+    // before the Gist pull, which must not delay the pairing requests
+    setupAgentAccess();
     await initSyncAndState();
     await setupPrefs();
     await setupSources((on, total) => setNavCount("capture", `${on}/${total}`));
     await setupTags(() => refreshMemoryViews());
     setupIO();
+    await setupApiKeys();
+    await setupCrossrefEmail();
     refreshMemoryViews();
     followMemoryChanges();
-    $("start-matching").addEventListener("click", startMatching);
     $("open-browser-shortcuts").addEventListener("click", openShortcutSettings);
     await loadShortcuts();
     filterSettings($("settings-search").value);

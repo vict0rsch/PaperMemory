@@ -1,12 +1,26 @@
 // The options page (src/entrypoints/options, src/options/*): settings search, old anchors,
 // prefs, sources filter / turn all on-off, auto-tag live counts, tag manager (rename, merge,
 // delete: papers' tags actually change), restore (a backup is downloaded before confirming),
-// token field type, no remote stylesheet or script.
+// token field type, no remote stylesheet or script, Agent access pairing requests (listed,
+// decided, kept current), a Paired client's switch (asks before turning on), Agent access
+// status (update available).
 import { expect } from "expect";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { findExtensionId, makeBrowser } from "./browser.js";
+import {
+    PROTOCOL_MIN,
+    PROTOCOL_MAX,
+    RECOMMENDED_AGENT_TOOLS_VERSION,
+} from "@pm/background/agentAccess.js";
+import { sha256Hex } from "@pmu/agentOps.js";
+import {
+    findExtensionId,
+    makeBrowser,
+    notifyPairingChanged,
+    stubAgentStatus,
+    stubPairingRequests,
+} from "./browser.js";
 import { loadConfig, root, readJSON, indent, sleep } from "./utilsForTests.js";
 
 const { headless } = loadConfig();
@@ -43,6 +57,79 @@ describe("Options page", function () {
         );
     const waitForStorage = (fn, arg) =>
         page.waitForFunction(fn, { timeout: 5000, polling: 100 }, arg);
+    /** Clicks a button and returns the files it downloaded: [{name, text}] */
+    const downloadsOf = async (selector) => {
+        await page.evaluate(() => {
+            window.__files = [];
+            HTMLAnchorElement.prototype.click = async function () {
+                if (this.download)
+                    window.__files.push({
+                        name: this.download,
+                        text: await (await fetch(this.href)).text(),
+                    });
+            };
+        });
+        await page.click(selector);
+        await page.waitForFunction(() => window.__files.length > 0);
+        return page.evaluate(() => window.__files);
+    };
+
+    it("exports BibTeX (.bib and .json) of a Memory that was synced (__syncId), whole", async function () {
+        const synced = await storageGet("papers");
+        synced.__syncId = "Chrome-123"; // what a sync leaves in the Memory
+        // "#", "%" and quotes: a data: URL cut the file at "#" and lost the quotes
+        synced["Arxiv-1703.10593"].bibtex =
+            '@article{zhu2017,\n  title = {G{\\"o}del #1 at 50\\%},\n  author = {Jun-Yan Zhu},\n  year = {2017},\n  url = {https://example.com/a%20b#x}\n}';
+        await storageSet({ papers: synced });
+        await openOptions("#data");
+        const [bib] = await downloadsOf("#download-bibtex-plain");
+        expect(bib.name).toMatch(/^PaperMemory-bibtex-.*\.bib$/);
+        expect(bib.text.match(/^@/gm)).toHaveLength(3);
+        expect(bib.text).toContain('G{\\"o}del #1 at 50\\%');
+        expect(bib.text).toContain("https://example.com/a%20b#x");
+        const [json] = await downloadsOf("#download-bibtex-json");
+        expect(Object.keys(JSON.parse(json.text)).sort()).toEqual(
+            Object.keys(papers)
+                .filter((k) => !k.startsWith("__"))
+                .sort(),
+        );
+    });
+
+    /** Chooses a file with this text as the backup; returns the downloads it caused */
+    const restoreWith = async (text) => {
+        await page.evaluate(() => {
+            window.__downloads = [];
+            HTMLAnchorElement.prototype.click = function () {
+                if (this.download) window.__downloads.push(this.download);
+            };
+        });
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-restore-"));
+        const file = path.join(dir, "backup.json");
+        fs.writeFileSync(file, text);
+        try {
+            const [chooser] = await Promise.all([
+                page.waitForFileChooser(),
+                page.click("#overwrite-choose"),
+            ]);
+            await chooser.accept([file]);
+            await page.waitForFunction(
+                () =>
+                    document
+                        .getElementById("overwriteFeedback")
+                        .classList.contains("is-error") ||
+                    document.getElementById("o-dialog").open,
+                { timeout: 5000 },
+            );
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+        return page.evaluate(() => window.__downloads);
+    };
+    // a locked row (saved key or email in use): Edit unlocks it
+    const unlock = async (row) => {
+        if (await page.$eval(`#${row}-input`, (el) => el.disabled))
+            await page.click(`#save-${row}`);
+    };
     const confirmDialog = async (value = "ok") => {
         await page.waitForSelector("#o-dialog[open]");
         await page.click(`#o-dialog-foot button[value="${value}"]`);
@@ -96,6 +183,10 @@ describe("Options page", function () {
             prefs: { checkNoAuto: false, checkKeepMemorySearch: false, theme: "light" },
             syncPAT: "",
             syncState: false,
+            semanticScholarKey: "",
+            semanticScholarKeyRejected: "",
+            openAlexKey: "",
+            openAlexKeyRejected: "",
         });
         await openOptions();
     });
@@ -105,16 +196,18 @@ describe("Options page", function () {
     });
 
     describe("Page", function () {
-        it("has the six groups, a password token field and no remote stylesheet or script", async function () {
+        it("has the eight groups, a password token field and no remote stylesheet or script", async function () {
             const groups = await page.$$eval(".o-nav a", (as) =>
                 as.map((a) => a.querySelector("span").textContent),
             );
             expect(groups).toEqual([
                 "General",
                 "Capture & sources",
-                "Tags & matching",
-                "Import & export",
+                "Tags",
+                "Preprint matching",
+                "Data management",
                 "Sync",
+                "Agent access",
                 "Keyboard shortcuts",
             ]);
             expect(await page.$eval("#pat-input", (el) => el.type)).toBe("password");
@@ -136,6 +229,33 @@ describe("Options page", function () {
                 (el) => el.textContent,
             );
             expect(cmd.length).toBeGreaterThan(0);
+        });
+    });
+
+    describe("Sections", function () {
+        it("has a Preprint matching section after Tags, with the keys and the Crossref email", async function () {
+            const link = await page.$eval('.o-nav a[data-nav="matching"]', (a) => ({
+                href: a.getAttribute("href"),
+                text: a.querySelector("span").textContent,
+            }));
+            expect(link).toEqual({ href: "#matching", text: "Preprint matching" });
+            expect(
+                await page.$eval("#matching-title", (el) => el.textContent.trim()),
+            ).toBe("Preprint matching");
+            expect(await page.$eval("#tags-title", (el) => el.textContent)).toBe(
+                "Tags",
+            );
+            for (const id of ["s2-key", "openalex-key", "crossref-email"]) {
+                expect(await page.$(`#matching #${id}`)).not.toBeNull();
+            }
+            expect(await page.$("#tags #tag-manager")).not.toBeNull();
+            expect(await page.$("#tags #preprint-matching")).toBeNull();
+        });
+
+        it("calls the data section Data management", async function () {
+            expect(await page.$eval("#data-title", (el) => el.textContent)).toBe(
+                "Data management",
+            );
         });
     });
 
@@ -178,6 +298,25 @@ describe("Options page", function () {
             expect(await page.evaluate(() => document.activeElement.id)).toBe(
                 "settings-search",
             );
+        });
+
+        it("finds Enable Agent access by the name of each agent", async function () {
+            for (const query of [
+                "claude",
+                "codex",
+                "cursor",
+                "opencode",
+                "oh-my-pi",
+                "omp",
+            ]) {
+                await page.$eval("#settings-search", (el) => (el.value = ""));
+                await page.type("#settings-search", query);
+                await sleep(100);
+                const filtered = await page.$eval("#agent-access-toggle", (el) =>
+                    el.closest("[data-s]").classList.contains("is-filtered"),
+                );
+                expect([query, filtered]).toEqual([query, false]);
+            }
         });
     });
 
@@ -544,44 +683,6 @@ describe("Options page", function () {
     });
 
     describe("Exports", function () {
-        /** Clicks a button and returns the files it downloaded: [{name, text}] */
-        const downloadsOf = async (selector) => {
-            await page.evaluate(() => {
-                window.__files = [];
-                HTMLAnchorElement.prototype.click = async function () {
-                    if (this.download)
-                        window.__files.push({
-                            name: this.download,
-                            text: await (await fetch(this.href)).text(),
-                        });
-                };
-            });
-            await page.click(selector);
-            await page.waitForFunction(() => window.__files.length > 0);
-            return page.evaluate(() => window.__files);
-        };
-
-        it("exports BibTeX (.bib and .json) of a Memory that was synced (__syncId), whole", async function () {
-            const synced = await storageGet("papers");
-            synced.__syncId = "Chrome-123"; // what a sync leaves in the Memory
-            // "#", "%" and quotes: a data: URL cut the file at "#" and lost the quotes
-            synced["Arxiv-1703.10593"].bibtex =
-                '@article{zhu2017,\n  title = {G{\\"o}del #1 at 50\\%},\n  author = {Jun-Yan Zhu},\n  year = {2017},\n  url = {https://example.com/a%20b#x}\n}';
-            await storageSet({ papers: synced });
-            await openOptions("#data");
-            const [bib] = await downloadsOf("#download-bibtex-plain");
-            expect(bib.name).toMatch(/^PaperMemory-bibtex-.*\.bib$/);
-            expect(bib.text.match(/^@/gm)).toHaveLength(3);
-            expect(bib.text).toContain('G{\\"o}del #1 at 50\\%');
-            expect(bib.text).toContain("https://example.com/a%20b#x");
-            const [json] = await downloadsOf("#download-bibtex-json");
-            expect(Object.keys(JSON.parse(json.text)).sort()).toEqual(
-                Object.keys(papers)
-                    .filter((k) => !k.startsWith("__"))
-                    .sort(),
-            );
-        });
-
         it("export by tag: ↵ on a tag typed exactly adds it, not its near-duplicate", async function () {
             await openOptions("#export-by-tag");
             await page.click("#export-tags-field input");
@@ -600,161 +701,686 @@ describe("Options page", function () {
     });
 
     describe("Preprint matching", function () {
-        // the APIs answer what they answered when recorded (test-preprint-matching.js)
-        const recorded = readJSON(`${root}/test/data/preprint-matching.json`).responses;
-        let requests, onRequest;
-        const preprintOf = (id, title, year) => {
-            const p = structuredClone(papers["Arxiv-1703.10593"]);
-            return {
-                ...p,
-                id,
-                title,
-                year,
-                venue: "",
-                note: "",
-                doi: "",
-                tags: [],
-                bibtex: `@article{${id.toLowerCase()},\n  title = {${title}},\n  author = {${p.author}},\n  year = {${year}},\n  journal = {arXiv preprint}\n}`,
+        it("opens the Memory's unpublished papers, where their published versions are found", async function () {
+            await openOptions("#preprint-matching");
+            expect(
+                await page.$eval("#preprint-matching .pm-row-label", (el) =>
+                    el.textContent.trim(),
+                ),
+            ).toBe("Find published versions of preprints");
+            const link = await page.$eval("#open-unpublished", (a) => [
+                a.getAttribute("href"),
+                a.target,
+            ]);
+            expect(link).toEqual(["/fullMemory.html#unpublished", "_blank"]);
+            // the checking tool moved to the full Memory: no button, no proposals here
+            expect(await page.$("#start-matching")).toBeNull();
+            expect(await page.$("#updates-to-confirm")).toBeNull();
+            const opened = browser.waitForTarget((t) =>
+                t.url().endsWith("/fullMemory.html#unpublished"),
+            );
+            await page.click("#open-unpublished");
+            const memory = await (await opened).page();
+            try {
+                await memory.waitForFunction(() => window.__pmFullMemoryReady === true);
+                expect(
+                    await memory.evaluate(() => PMDebug.config.state.memoryFilters),
+                ).toEqual([{ type: "unpublished", value: "" }]);
+            } finally {
+                await memory.close();
+            }
+        });
+
+        describe("Semantic Scholar API key", function () {
+            const KEY = "test-key";
+            let workerCdp, seen, answer;
+            const feedback = () =>
+                page.$eval("#s2-key-feedback", (el) => el.textContent.trim());
+            const waitForFeedback = (text) =>
+                page.waitForFunction(
+                    (t) =>
+                        document
+                            .querySelector("#s2-key-feedback")
+                            .textContent.trim() === t,
+                    { timeout: 10000 },
+                    text,
+                );
+            const save = async (key) => {
+                await unlock("s2-key");
+                await page.$eval("#s2-key-input", (el) => (el.value = ""));
+                await page.type("#s2-key-input", key);
+                await page.click("#save-s2-key");
             };
+
+            before(async function () {
+                // the key check is made by the service worker: answered here, never live
+                const worker = await browser.waitForTarget(
+                    (t) => t.type() === "service_worker",
+                );
+                workerCdp = await worker.createCDPSession();
+                await workerCdp.send("Fetch.enable", {
+                    patterns: [{ urlPattern: "https://api.semanticscholar.org/*" }],
+                });
+                workerCdp.on("Fetch.requestPaused", (e) => {
+                    const { url, method, headers } = e.request;
+                    if (method !== "OPTIONS") {
+                        seen.push({ url, key: headers["x-api-key"] });
+                    }
+                    workerCdp
+                        .send("Fetch.fulfillRequest", {
+                            requestId: e.requestId,
+                            responseCode: method === "OPTIONS" ? 204 : answer,
+                            responseHeaders: [
+                                { name: "content-type", value: "application/json" },
+                                { name: "access-control-allow-origin", value: "*" },
+                                { name: "access-control-allow-headers", value: "*" },
+                            ],
+                            body: Buffer.from(
+                                method === "OPTIONS" ? "" : "{}",
+                            ).toString("base64"),
+                        })
+                        .catch(() => {});
+                });
+            });
+            beforeEach(() => {
+                seen = [];
+                answer = 200;
+            });
+            after(async function () {
+                await workerCdp?.send("Fetch.disable").catch(() => {});
+                await workerCdp?.detach().catch(() => {});
+            });
+
+            it("has a password field, Save and Clear", async function () {
+                expect(await page.$eval("#s2-key-input", (el) => el.type)).toBe(
+                    "password",
+                );
+                expect(await visible("#save-s2-key")).toBe(true);
+                expect(await visible("#clear-s2-key")).toBe(true);
+            });
+
+            it("stores a key Semantic Scholar accepts, checking it once with x-api-key", async function () {
+                // it was rejected before: saving it again clears its fingerprint
+                await storageSet({ semanticScholarKeyRejected: await sha256Hex(KEY) });
+                await save(KEY);
+                await waitForFeedback("Key saved. Semantic Scholar accepted it.");
+                expect(
+                    await page.$eval("#s2-key-feedback", (el) => el.className),
+                ).toMatch(/is-ok/);
+                expect(await storageGet("semanticScholarKey")).toBe(KEY);
+                expect(await storageGet("semanticScholarKeyRejected")).toBe("");
+                expect(seen).toHaveLength(1);
+                expect(seen[0].key).toBe(KEY);
+                expect(new URL(seen[0].url).host).toBe("api.semanticscholar.org");
+            });
+
+            it("checks the key over a port: no other extension page receives it", async function () {
+                const popup = await openPopup();
+                try {
+                    await popup.evaluate(() => {
+                        window.__messages = [];
+                        chrome.runtime.onMessage.addListener((m) => {
+                            window.__messages.push(JSON.stringify(m));
+                        });
+                    });
+                    await page.bringToFront();
+                    await save(KEY);
+                    await waitForFeedback("Key saved. Semantic Scholar accepted it.");
+                    expect(seen).toHaveLength(1);
+                    const messages = await popup.evaluate(() => window.__messages);
+                    expect(messages.filter((m) => m.includes(KEY))).toEqual([]);
+                } finally {
+                    await popup.close();
+                }
+            });
+
+            it("refuses a key check from another extension page", async function () {
+                const popup = await openPopup();
+                try {
+                    const reply = await popup.evaluate(
+                        (key) =>
+                            new Promise((resolve) => {
+                                const port = chrome.runtime.connect({
+                                    name: "PaperMemorySemanticScholarKeyCheck",
+                                });
+                                port.onMessage.addListener(resolve);
+                                port.onDisconnect.addListener(() =>
+                                    resolve("disconnected"),
+                                );
+                                port.postMessage({ key });
+                            }),
+                        KEY,
+                    );
+                    expect(reply).toBe("disconnected");
+                    expect(seen).toHaveLength(0);
+                } finally {
+                    await popup.close();
+                }
+            });
+
+            it("stores nothing for a key Semantic Scholar rejects", async function () {
+                answer = 403;
+                await save(KEY);
+                await waitForFeedback(
+                    "Semantic Scholar rejected this key. It was not saved.",
+                );
+                expect(
+                    await page.$eval("#s2-key-feedback", (el) => el.className),
+                ).toMatch(/is-error/);
+                expect(
+                    await page.$eval("#s2-key-feedback", (el) => el.className),
+                ).not.toMatch(/is-ok/);
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(seen).toHaveLength(1);
+                expect(seen[0].key).toBe(KEY);
+            });
+
+            it("refuses an invalid key without asking Semantic Scholar", async function () {
+                await save("a b");
+                await waitForFeedback("This is not a valid key. It was not saved.");
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(seen).toHaveLength(0);
+            });
+
+            it("saves a key it could not check, and says so", async function () {
+                answer = 500;
+                await save(KEY);
+                await waitForFeedback(
+                    "Key saved, but Semantic Scholar could not confirm it right now.",
+                );
+                expect(await storageGet("semanticScholarKey")).toBe(KEY);
+                expect(seen).toHaveLength(1);
+            });
+
+            it("says on load that a stored key was rejected (its fingerprint), not for another key's", async function () {
+                await storageSet({
+                    semanticScholarKey: KEY,
+                    semanticScholarKeyRejected: await sha256Hex(KEY),
+                });
+                await openOptions();
+                expect(await feedback()).toBe(
+                    "Semantic Scholar rejected this key, so PaperMemory no longer sends it. Save a new key or clear it.",
+                );
+                expect(await page.$eval("#s2-key-input", (el) => el.value)).toBe(KEY);
+                await storageSet({ semanticScholarKeyRejected: "0".repeat(64) });
+                await openOptions();
+                expect(await feedback()).toBe("");
+                expect(seen).toHaveLength(0);
+            });
+
+            const locked = () =>
+                page.evaluate(() => ({
+                    disabled: document.getElementById("s2-key-input").disabled,
+                    button: document.getElementById("save-s2-key").textContent.trim(),
+                }));
+
+            it("locks the input after an accepted save, and Edit unlocks it without writing storage", async function () {
+                await storageSet({ semanticScholarKey: "" });
+                await openOptions();
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+                await save(KEY);
+                await waitForFeedback("Key saved. Semantic Scholar accepted it.");
+                expect(await locked()).toEqual({ disabled: true, button: "Edit" });
+                expect(await page.$eval("#s2-key-input", (el) => el.value)).toBe(KEY);
+                await page.evaluate(() => {
+                    window.__writes = 0;
+                    window.__origSet = chrome.storage.local.set;
+                    chrome.storage.local.set = (...a) => (
+                        window.__writes++,
+                        window.__origSet.apply(chrome.storage.local, a)
+                    );
+                });
+                await page.click("#save-s2-key");
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+                expect(await page.evaluate(() => window.__writes)).toBe(0);
+                await page.evaluate(
+                    () => (chrome.storage.local.set = window.__origSet),
+                );
+                expect(await storageGet("semanticScholarKey")).toBe(KEY);
+            });
+
+            it("locks after a save the service could not confirm", async function () {
+                await storageSet({ semanticScholarKey: "" });
+                await openOptions();
+                answer = 500;
+                await save(KEY);
+                await waitForFeedback(
+                    "Key saved, but Semantic Scholar could not confirm it right now.",
+                );
+                expect(await locked()).toEqual({ disabled: true, button: "Edit" });
+            });
+
+            it("is locked on load with a stored key, unlocked when the key was rejected", async function () {
+                await storageSet({
+                    semanticScholarKey: KEY,
+                    semanticScholarKeyRejected: "",
+                });
+                await openOptions();
+                expect(await locked()).toEqual({ disabled: true, button: "Edit" });
+                await storageSet({ semanticScholarKeyRejected: await sha256Hex(KEY) });
+                await openOptions();
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+            });
+
+            it("stays unlocked after a rejected key", async function () {
+                await storageSet({ semanticScholarKey: "" });
+                await openOptions();
+                answer = 401;
+                await save(KEY);
+                await waitForFeedback(
+                    "Semantic Scholar rejected this key. It was not saved.",
+                );
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+            });
+
+            it("asks before Clear: Cancel keeps the key, Remove clears it and unlocks", async function () {
+                await storageSet({ semanticScholarKey: KEY });
+                await openOptions();
+                await page.click("#clear-s2-key");
+                await page.waitForSelector("#o-dialog[open]");
+                expect(
+                    await page.$eval("#o-dialog-title", (el) => el.textContent),
+                ).toBe("Remove your Semantic Scholar API key?");
+                await confirmDialog("");
+                expect(await storageGet("semanticScholarKey")).toBe(KEY);
+                expect(await locked()).toEqual({ disabled: true, button: "Edit" });
+                await page.click("#clear-s2-key");
+                await confirmDialog("ok");
+                await waitForFeedback("Key removed.");
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(await locked()).toEqual({ disabled: false, button: "Save" });
+            });
+
+            it("Clear removes the key and the rejected flag, and Save of an empty field does the same", async function () {
+                await storageSet({
+                    semanticScholarKey: KEY,
+                    semanticScholarKeyRejected: await sha256Hex(KEY),
+                });
+                await openOptions();
+                await page.click("#clear-s2-key");
+                await confirmDialog("ok");
+                await waitForFeedback("Key removed.");
+                expect(
+                    await page.$eval("#s2-key-feedback", (el) => el.className),
+                ).toMatch(/is-ok/);
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(await storageGet("semanticScholarKeyRejected")).toBe("");
+                expect(await page.$eval("#s2-key-input", (el) => el.value)).toBe("");
+                await storageSet({ semanticScholarKey: KEY });
+                await openOptions();
+                await unlock("s2-key");
+                await page.$eval("#s2-key-input", (el) => (el.value = ""));
+                await page.click("#save-s2-key");
+                await confirmDialog("ok");
+                await waitForFeedback("Key removed.");
+                expect(await storageGet("semanticScholarKey")).toBe("");
+                expect(seen).toHaveLength(0);
+            });
+
+            it("says so when storage fails, and Save and Clear work again", async function () {
+                await page.evaluate(() => {
+                    window.__set = chrome.storage.local.set;
+                    chrome.storage.local.set = () => Promise.reject(new Error("full"));
+                });
+                try {
+                    await save(KEY);
+                    await waitForFeedback("Could not save the key. Try again.");
+                    expect(
+                        await page.$eval("#s2-key-feedback", (el) => el.className),
+                    ).toMatch(/is-error/);
+                    expect(await page.$eval("#save-s2-key", (el) => el.disabled)).toBe(
+                        false,
+                    );
+                    expect(seen).toHaveLength(1); // checked, then not stored
+                    await page.$eval("#s2-key-feedback", (el) => (el.textContent = ""));
+                    await page.click("#clear-s2-key");
+                    await confirmDialog("ok");
+                    await waitForFeedback("Could not save the key. Try again.");
+                    expect(await page.$eval("#clear-s2-key", (el) => el.disabled)).toBe(
+                        false,
+                    );
+                    expect(await storageGet("semanticScholarKey")).toBe("");
+                } finally {
+                    // the next test seeds storage from this page
+                    await page.evaluate(
+                        () => (chrome.storage.local.set = window.__set),
+                    );
+                }
+            });
+
+            it("says so when the key cannot be sent for its check, and Save works again", async function () {
+                await page.evaluate(() => {
+                    window.__connect = chrome.runtime.connect;
+                    chrome.runtime.connect = () => {
+                        throw new Error("no port");
+                    };
+                });
+                try {
+                    await save(KEY);
+                    await waitForFeedback("Could not save the key. Try again.");
+                    expect(await page.$eval("#save-s2-key", (el) => el.disabled)).toBe(
+                        false,
+                    );
+                    expect(await storageGet("semanticScholarKey")).toBe("");
+                    expect(seen).toHaveLength(0);
+                } finally {
+                    await page.evaluate(
+                        () => (chrome.runtime.connect = window.__connect),
+                    );
+                }
+            });
+        });
+
+        describe("OpenAlex API key", function () {
+            const KEY = "test-key";
+            let workerCdp, seen, answer;
+            const feedback = () =>
+                page.$eval("#openalex-key-feedback", (el) => el.textContent.trim());
+            const waitForFeedback = (text) =>
+                page.waitForFunction(
+                    (t) =>
+                        document
+                            .querySelector("#openalex-key-feedback")
+                            .textContent.trim() === t,
+                    { timeout: 10000 },
+                    text,
+                );
+            const save = async (key) => {
+                await unlock("openalex-key");
+                await page.$eval("#openalex-key-input", (el) => (el.value = ""));
+                await page.type("#openalex-key-input", key);
+                await page.click("#save-openalex-key");
+            };
+
+            before(async function () {
+                // the key check is made by the service worker: answered here, never live
+                const worker = await browser.waitForTarget(
+                    (t) => t.type() === "service_worker",
+                );
+                workerCdp = await worker.createCDPSession();
+                await workerCdp.send("Fetch.enable", {
+                    patterns: [{ urlPattern: "https://api.openalex.org/*" }],
+                });
+                workerCdp.on("Fetch.requestPaused", (e) => {
+                    const { url, method, headers } = e.request;
+                    if (method !== "OPTIONS") {
+                        seen.push({ url, auth: headers.Authorization });
+                    }
+                    workerCdp
+                        .send("Fetch.fulfillRequest", {
+                            requestId: e.requestId,
+                            responseCode: method === "OPTIONS" ? 204 : answer,
+                            responseHeaders: [
+                                { name: "content-type", value: "application/json" },
+                                { name: "access-control-allow-origin", value: "*" },
+                                { name: "access-control-allow-headers", value: "*" },
+                            ],
+                            body: Buffer.from(
+                                method === "OPTIONS" ? "" : "{}",
+                            ).toString("base64"),
+                        })
+                        .catch(() => {});
+                });
+            });
+            beforeEach(() => {
+                seen = [];
+                answer = 200;
+            });
+            after(async function () {
+                await workerCdp?.send("Fetch.disable").catch(() => {});
+                await workerCdp?.detach().catch(() => {});
+            });
+
+            it("has a password field, Save and Clear, and a link to request a key", async function () {
+                expect(await page.$eval("#openalex-key-input", (el) => el.type)).toBe(
+                    "password",
+                );
+                expect(await visible("#save-openalex-key")).toBe(true);
+                expect(await visible("#clear-openalex-key")).toBe(true);
+                expect(
+                    await page.$eval("#openalex-key a.pm-out", (el) => el.href),
+                ).toBe("https://openalex.org/settings/api");
+            });
+
+            it("stores a key OpenAlex accepts, checked once on /rate-limit as a Bearer token", async function () {
+                // it was rejected before: saving it again clears its fingerprint
+                await storageSet({ openAlexKeyRejected: await sha256Hex(KEY) });
+                await save(KEY);
+                await waitForFeedback("Key saved. OpenAlex accepted it.");
+                expect(
+                    await page.$eval("#openalex-key-feedback", (el) => el.className),
+                ).toMatch(/is-ok/);
+                expect(await storageGet("openAlexKey")).toBe(KEY);
+                expect(await storageGet("openAlexKeyRejected")).toBe("");
+                expect(seen).toEqual([
+                    {
+                        url: "https://api.openalex.org/rate-limit",
+                        auth: `Bearer ${KEY}`,
+                    },
+                ]);
+                // the Semantic Scholar key is another one
+                expect(await storageGet("semanticScholarKey")).toBe("");
+            });
+
+            it("refuses a key check from another extension page", async function () {
+                const popup = await openPopup();
+                try {
+                    const reply = await popup.evaluate(
+                        (key) =>
+                            new Promise((resolve) => {
+                                const port = chrome.runtime.connect({
+                                    name: "PaperMemoryOpenAlexKeyCheck",
+                                });
+                                port.onMessage.addListener(resolve);
+                                port.onDisconnect.addListener(() =>
+                                    resolve("disconnected"),
+                                );
+                                port.postMessage({ key });
+                            }),
+                        KEY,
+                    );
+                    expect(reply).toBe("disconnected");
+                    expect(seen).toHaveLength(0);
+                } finally {
+                    await popup.close();
+                }
+            });
+
+            it("stores nothing for a key OpenAlex rejects", async function () {
+                await storageSet({ openAlexKey: "" });
+                answer = 401;
+                await save(KEY);
+                await waitForFeedback("OpenAlex rejected this key. It was not saved.");
+                expect(
+                    await page.$eval("#openalex-key-feedback", (el) => el.className),
+                ).toMatch(/is-error/);
+                expect(await storageGet("openAlexKey")).toBe("");
+                expect(seen).toHaveLength(1);
+            });
+
+            it("saves a key it could not check, and says so", async function () {
+                answer = 503;
+                await save(KEY);
+                await waitForFeedback(
+                    "Key saved, but OpenAlex could not confirm it right now.",
+                );
+                expect(await storageGet("openAlexKey")).toBe(KEY);
+                expect(seen).toHaveLength(1);
+            });
+
+            it("says on load that a stored key was rejected (its fingerprint)", async function () {
+                await storageSet({
+                    openAlexKey: KEY,
+                    openAlexKeyRejected: await sha256Hex(KEY),
+                });
+                await openOptions();
+                expect(await feedback()).toBe(
+                    "OpenAlex rejected this key, so PaperMemory no longer sends it. Save a new key or clear it.",
+                );
+                expect(await page.$eval("#openalex-key-input", (el) => el.value)).toBe(
+                    KEY,
+                );
+                expect(seen).toHaveLength(0);
+            });
+
+            it("Clear removes the key and the rejected flag", async function () {
+                await storageSet({
+                    openAlexKey: KEY,
+                    openAlexKeyRejected: await sha256Hex(KEY),
+                });
+                await openOptions();
+                await page.click("#clear-openalex-key");
+                await confirmDialog("ok");
+                await waitForFeedback("Key removed.");
+                expect(
+                    await page.$eval("#openalex-key-feedback", (el) => el.className),
+                ).toMatch(/is-ok/);
+                expect(await storageGet("openAlexKey")).toBe("");
+                expect(await storageGet("openAlexKeyRejected")).toBe("");
+                expect(await page.$eval("#openalex-key-input", (el) => el.value)).toBe(
+                    "",
+                );
+                expect(seen).toHaveLength(0);
+            });
+        });
+    });
+
+    describe("Contact email for Crossref", function () {
+        const feedback = () =>
+            page.$eval("#crossref-email-feedback", (el) => el.textContent.trim());
+        const save = async (email) => {
+            await unlock("crossref-email");
+            await page.$eval("#crossref-email-input", (el) => (el.value = ""));
+            await page.type("#crossref-email-input", email);
+            await page.click("#save-crossref-email");
+            await page.waitForFunction(
+                () =>
+                    document
+                        .querySelector("#crossref-email-feedback")
+                        .textContent.trim() !== "",
+            );
         };
-        const ATTENTION = "Arxiv-1706.03762";
-        const BIORXIV = "BioRxiv-460147";
+        const clearFeedback = () =>
+            page.$eval("#crossref-email-feedback", (el) => (el.textContent = ""));
+
+        it("saves a valid email", async function () {
+            await save(" reader@example.com ");
+            expect(await feedback()).toBe("Email saved.");
+            expect(
+                await page.$eval("#crossref-email-feedback", (el) => el.className),
+            ).toMatch(/is-ok/);
+            expect(await storageGet("crossrefEmail")).toBe("reader@example.com");
+            expect(await page.$eval("#crossref-email-input", (el) => el.value)).toBe(
+                "reader@example.com",
+            );
+        });
+
+        it("rejects an invalid email and keeps the saved one", async function () {
+            await clearFeedback();
+            await save("not-an-email");
+            expect(await feedback()).toBe(
+                "This is not a valid email. It was not saved.",
+            );
+            expect(
+                await page.$eval("#crossref-email-feedback", (el) => el.className),
+            ).toMatch(/is-error/);
+            expect(
+                await page.$eval("#crossref-email-feedback", (el) => el.className),
+            ).not.toMatch(/is-ok/);
+            expect(await storageGet("crossrefEmail")).toBe("reader@example.com");
+        });
+
+        it("locks after a save, Edit unlocks, and it is locked on load", async function () {
+            const state = () =>
+                page.evaluate(() => ({
+                    disabled: document.getElementById("crossref-email-input").disabled,
+                    button: document
+                        .getElementById("save-crossref-email")
+                        .textContent.trim(),
+                }));
+            await clearFeedback();
+            await save("reader@example.com");
+            expect(await state()).toEqual({ disabled: true, button: "Edit" });
+            await page.click("#save-crossref-email");
+            expect(await state()).toEqual({ disabled: false, button: "Save" });
+            await openOptions();
+            expect(await state()).toEqual({ disabled: true, button: "Edit" });
+        });
+
+        it("asks before Clear: Cancel keeps the email", async function () {
+            await page.click("#clear-crossref-email");
+            await page.waitForSelector("#o-dialog[open]");
+            expect(await page.$eval("#o-dialog-title", (el) => el.textContent)).toBe(
+                "Remove your contact email for Crossref?",
+            );
+            await confirmDialog("");
+            expect(await storageGet("crossrefEmail")).toBe("reader@example.com");
+        });
+
+        it("Clear removes the email", async function () {
+            await clearFeedback();
+            await page.click("#clear-crossref-email");
+            await confirmDialog("ok");
+            await page.waitForFunction(
+                () =>
+                    document
+                        .querySelector("#crossref-email-feedback")
+                        .textContent.trim() === "Email removed.",
+            );
+            expect(
+                await page.$eval("#crossref-email-feedback", (el) => el.className),
+            ).toMatch(/is-ok/);
+            expect(await storageGet("crossrefEmail")).toBe("");
+            expect(await page.$eval("#crossref-email-input", (el) => el.value)).toBe(
+                "",
+            );
+        });
+    });
+
+    describe("Import papers from URLs", function () {
+        let onRequest;
 
         beforeEach(async function () {
-            await storageSet({
-                papers: {
-                    ...papers,
-                    [ATTENTION]: preprintOf(
-                        ATTENTION,
-                        "Attention Is All You Need",
-                        "2017",
-                    ),
-                    [BIORXIV]: preprintOf(
-                        BIORXIV,
-                        "Comprehensive integration of single cell data",
-                        "2018",
-                    ),
-                },
-            });
-            requests = [];
+            // every site answers 404: a Source cannot read its paper's page
             await page.setRequestInterception(true);
-            onRequest = (r) => {
-                const url = r.url();
-                if (!/^https?:/.test(url)) return r.continue();
-                requests.push(url);
-                const answer = recorded[url];
-                r.respond({
-                    status: answer?.status ?? 404,
-                    contentType: "application/json",
-                    body: answer ? JSON.stringify(answer.body) : "",
-                });
-            };
+            onRequest = (r) =>
+                /^https?:/.test(r.url())
+                    ? r.respond({ status: 404, contentType: "text/plain", body: "" })
+                    : r.continue();
             page.on("request", onRequest);
-            await openOptions("#preprint-matching");
         });
         afterEach(async function () {
             page.off("request", onRequest);
             await page.setRequestInterception(false);
         });
 
-        const runCheck = async () => {
-            await page.click("#start-matching");
-            await page.waitForFunction(
-                () =>
-                    document
-                        .getElementById("matching-status")
-                        .textContent.startsWith("Done"),
-                { timeout: 20000 },
+        it("reports an entry whose page could not be read, and adds nothing", async function () {
+            const url = "https://pubs.acs.org/doi/10.1021/acs.jpca.9b00311";
+            const before = await storageGet("papers");
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-import-"));
+            const file = path.join(dir, "papers.json");
+            fs.writeFileSync(file, JSON.stringify([url]));
+            try {
+                const [chooser] = await Promise.all([
+                    page.waitForFileChooser(),
+                    page.click("#import-json-choose"),
+                ]);
+                await chooser.accept([file]);
+                await page.waitForFunction(
+                    () =>
+                        document
+                            .getElementById("import-json-status")
+                            .textContent.startsWith("Done"),
+                    { timeout: 20000 },
+                );
+            } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+            }
+            const lines = await page.$$eval("#json-import-feedback li", (items) =>
+                items.map((li) => [li.className, li.textContent]),
             );
-        };
-        /** The button of the proposal for this title */
-        const proposalButton = (title, label) =>
-            page.evaluateHandle(
-                (title, label) =>
-                    [...document.querySelectorAll("#updates-to-confirm .o-update")]
-                        .find(
-                            (u) =>
-                                u.querySelector(".pm-row-label").textContent === title,
-                        )
-                        ?.querySelectorAll("button")[label === "Accept" ? 0 : 1],
-                title,
-                label,
-            );
-
-        it("saves an accepted publication (venue, note, BibTeX, DOI), leaves a skipped one", async function () {
-            expect(await page.$eval("#start-matching", (b) => b.textContent)).toBe(
-                "Check 2 preprints",
-            );
-            await runCheck();
-            const titles = await page.$$eval(
-                "#updates-to-confirm .o-update .pm-row-label",
-                (els) => els.map((e) => e.textContent).sort(),
-            );
-            expect(titles).toEqual([
-                "Attention Is All You Need",
-                "Comprehensive integration of single cell data",
-            ]);
-            // Unpaywall's search is gone (410): never asked
-            expect(requests.some((u) => u.includes("unpaywall"))).toBe(false);
-
-            await (await proposalButton("Attention Is All You Need", "Accept")).click();
-            await (
-                await proposalButton(
-                    "Comprehensive integration of single cell data",
-                    "Skip",
-                )
-            ).click();
-            await waitForStorage(
-                (id) =>
-                    new Promise((r) =>
-                        chrome.storage.local.get("papers", ({ papers }) =>
-                            r(papers[id].venue === "NeurIPS"),
-                        ),
-                    ),
-                ATTENTION,
-            );
-            const stored = await storageGet("papers");
-            expect(stored[ATTENTION].note).toBe(
-                "Accepted @ NeurIPS 2017 -- [dblp.org]",
-            );
-            expect(stored[ATTENTION].bibtex).toMatch(
-                /^@inproceedings\{arxiv-1706\.03762,/,
-            );
-            expect(stored[ATTENTION].bibtex).toMatch(/booktitle\s*=\s*\{NeurIPS\}/);
-            expect(stored[ATTENTION].bibtex).not.toMatch(/arXiv preprint/);
-            expect(stored[BIORXIV].venue).toBe(""); // skipped
-            expect(await page.$$("#updates-to-confirm .o-update")).toHaveLength(0);
-            await page.waitForFunction(
-                () =>
-                    document.getElementById("start-matching").textContent ===
-                    "Check 1 preprint",
-            );
-
-            // a second check works too (its progress line is back), and saves a DOI
-            await runCheck();
-            await (
-                await proposalButton(
-                    "Comprehensive integration of single cell data",
-                    "Accept",
-                )
-            ).click();
-            await waitForStorage(
-                (id) =>
-                    new Promise((r) =>
-                        chrome.storage.local.get("papers", ({ papers }) =>
-                            r(papers[id].venue === "Cell"),
-                        ),
-                    ),
-                BIORXIV,
-            );
-            const after = (await storageGet("papers"))[BIORXIV];
-            expect(after.doi).toBe("10.1016/j.cell.2019.05.031");
-            // the publication's year, in the same save; the citation key is kept
-            expect(after.year).toBe("2019");
-            expect(after.bibtex).toMatch(/^@article\{biorxiv-460147,/);
-            expect(after.note).toBe("Accepted @ Cell (2019) -- [openalex.org]");
-            expect(after.bibtex).toMatch(/journal\s*=\s*\{Cell\}/);
-            await noInContextRuns(page);
+            expect(lines).toEqual([["is-error", `${url} could not be read.`]]);
+            expect(await storageGet("papers")).toEqual(before);
         });
     });
 
@@ -811,36 +1437,36 @@ describe("Options page", function () {
             }
         });
 
-        /** Chooses a file with this text as the backup; returns the downloads it caused */
-        const restoreWith = async (text) => {
-            await page.evaluate(() => {
-                window.__downloads = [];
-                HTMLAnchorElement.prototype.click = function () {
-                    if (this.download) window.__downloads.push(this.download);
-                };
+        it("keeps the pairs set aside as not duplicates in the Memory's export, not in BibTeX, and restores them", async function () {
+            const pairs = [["Arxiv-1703.10593", "JMLR-2012_bergstra12a"]];
+            await storageSet({
+                papers: { ...(await storageGet("papers")), __notDuplicates: pairs },
             });
-            const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-restore-"));
-            const file = path.join(dir, "backup.json");
-            fs.writeFileSync(file, text);
-            try {
-                const [chooser] = await Promise.all([
-                    page.waitForFileChooser(),
-                    page.click("#overwrite-choose"),
-                ]);
-                await chooser.accept([file]);
-                await page.waitForFunction(
-                    () =>
-                        document
-                            .getElementById("overwriteFeedback")
-                            .classList.contains("is-error") ||
-                        document.getElementById("o-dialog").open,
-                    { timeout: 5000 },
-                );
-            } finally {
-                fs.rmSync(dir, { recursive: true, force: true });
-            }
-            return page.evaluate(() => window.__downloads);
-        };
+            await openOptions("#data");
+            const [memory] = await downloadsOf("#download-arxivmemory");
+            expect(JSON.parse(memory.text).__notDuplicates).toEqual(pairs);
+            const [bib] = await downloadsOf("#download-bibtex-json");
+            expect(Object.keys(JSON.parse(bib.text)).sort()).toEqual(
+                Object.keys(papers)
+                    .filter((k) => !k.startsWith("__"))
+                    .sort(),
+            );
+            // that export restored: the pairs come back with the papers
+            await storageSet({ papers: structuredClone(papers) });
+            await openOptions("#data");
+            expect((await restoreWith(memory.text)).length).toBe(1);
+            await confirmDialog("replace");
+            await waitForStorage(
+                () =>
+                    new Promise((r) =>
+                        chrome.storage.local.get("papers", ({ papers }) =>
+                            r(!!papers.__notDuplicates),
+                        ),
+                    ),
+            );
+            expect((await storageGet("papers")).__notDuplicates).toEqual(pairs);
+        });
+
         const invalid = {
             "a list": () => "[]",
             "tags: 42": () => {
@@ -855,6 +1481,8 @@ describe("Options page", function () {
                     '{"Arxiv-1703.10593":{"__proto__":{"polluted":true},',
                 );
             },
+            "__notDuplicates that is not a list of pairs of ids": () =>
+                JSON.stringify({ ...papers, __notDuplicates: [["Arxiv-1703.10593"]] }),
         };
         for (const [name, make] of Object.entries(invalid)) {
             it(`refuses a backup with ${name}: no download, no question, no change`, async function () {
@@ -873,6 +1501,107 @@ describe("Options page", function () {
                 expect(await page.evaluate(() => ({}).polluted)).toBe(undefined);
             });
         }
+    });
+
+    describe("Automatic backups", function () {
+        const small = (n, version) => {
+            const b = { __dataVersion: version };
+            for (let i = 0; i < n; i++) {
+                const id = `Arxiv-1703.1059${i}`;
+                b[id] = { ...structuredClone(papers["Arxiv-1703.10593"]), id };
+            }
+            return b;
+        };
+        const rows = () =>
+            page.$$eval("#backups-list li", (lis) =>
+                lis.map((li) => ({
+                    kind: li.querySelector(".o-backup-kind").textContent,
+                    when: li.querySelector(".o-backup-when").textContent,
+                    count: li.querySelector(".o-backup-count").textContent,
+                    label: li.querySelector("button").getAttribute("aria-label"),
+                })),
+            );
+
+        it("says so when there is none", async function () {
+            // opening the page makes the first weekly backup: empty it while open
+            await openOptions("#automatic-backups");
+            await storageSet({ weeklyBackups: {}, papersBackup: {} });
+            await page.waitForFunction(
+                () => document.querySelectorAll("#backups-list li").length === 0,
+                { timeout: 5000 },
+            );
+            expect(await visible("#backups-empty")).toBe(true);
+            expect(await visible("#backups-hint")).toBe(false);
+        });
+
+        it("lists weekly then before-update backups, newest first, and downloads each", async function () {
+            // in the future: opening the page makes a weekly backup if the latest is 7 days old
+            const older = new Date(2090, 10, 13, 10).toString();
+            const newer = new Date(2090, 10, 20, 10).toString();
+            await storageSet({
+                weeklyBackups: { [older]: small(1, 10004), [newer]: small(3, 10004) },
+                papersBackup: { 10002: small(1, 10002), 10004: small(2, 10004) },
+            });
+            await openOptions("#automatic-backups");
+            const day = (d) => new Date(d).toLocaleDateString();
+            const shown = await rows();
+            expect(shown.map(({ label, ...r }) => r)).toEqual([
+                { kind: "Weekly", when: day(newer), count: "3 papers" },
+                { kind: "Weekly", when: day(older), count: "1 paper" },
+                { kind: "Before update", when: "format 10004", count: "2 papers" },
+                { kind: "Before update", when: "format 10002", count: "1 paper" },
+            ]);
+            expect(shown[0].label).toBe(`Download the weekly backup, ${day(newer)}`);
+            expect(await visible("#backups-empty")).toBe(false);
+            expect(await visible("#backups-hint")).toBe(true);
+
+            const names = [];
+            for (const i of [0, 2]) {
+                const [file] = await downloadsOf(
+                    `#backups-list li:nth-child(${i + 1}) button`,
+                );
+                names.push(file.name);
+                expect(Object.keys(JSON.parse(file.text)).length).toBe(i ? 3 : 4);
+                // what "Replace your Memory from a backup" accepts
+                const downloads = await restoreWith(file.text);
+                expect(downloads.length).toBe(1);
+                expect(await page.$eval("#o-dialog", (d) => d.open)).toBe(true);
+                await confirmDialog("");
+            }
+            expect(names).toEqual([
+                "PaperMemory-weekly-backup-2090-11-20.json",
+                "PaperMemory-before-update-backup-format-10004.json",
+            ]);
+        });
+
+        it("skips an entry that is not an object, and downloads the backup as stored when clicked", async function () {
+            const when = new Date(2090, 10, 20, 10).toString();
+            await storageSet({
+                weeklyBackups: {
+                    [when]: small(2, 10004),
+                    [new Date(2090, 10, 13).toString()]: "damaged",
+                },
+                papersBackup: { 10002: null },
+            });
+            await openOptions("#automatic-backups");
+            expect((await rows()).map((r) => r.count)).toEqual(["2 papers"]);
+            // changed after the page listed it: the click reads the current backup
+            await storageSet({ weeklyBackups: { [when]: small(4, 10004) } });
+            const [file] = await downloadsOf("#backups-list li:nth-child(1) button");
+            expect(Object.keys(JSON.parse(file.text)).length).toBe(5);
+        });
+
+        it("refreshes when a backup is made while the page is open", async function () {
+            await storageSet({ weeklyBackups: {}, papersBackup: {} });
+            await openOptions("#automatic-backups");
+            await storageSet({
+                weeklyBackups: { [new Date().toString()]: small(1, 10004) },
+            });
+            await page.waitForFunction(
+                () => document.querySelectorAll("#backups-list li").length === 1,
+                { timeout: 5000 },
+            );
+        });
     });
 
     describe("Sync", function () {
@@ -1014,6 +1743,218 @@ describe("Options page", function () {
                 );
                 expect(types).not.toContain("writeSync");
                 expect(await storageGet("papers")).toEqual(before);
+            } finally {
+                await page.removeScriptToEvaluateOnNewDocument(stub.identifier);
+                await storageSet({ syncPAT: "", syncState: false, syncTest: false });
+            }
+        });
+    });
+
+    describe("Sync: first sync, Merge both", function () {
+        it("releases the Provenance of records merged from both sides, and leaves the others alone", async function () {
+            const A = "Arxiv-1703.10593";
+            const J = "JMLR-2012_bergstra12a";
+            const R = "RSC-DigitalDiscovery_d2dd00066k";
+            const G = "Arxiv-1703.10594";
+            const prov = (clientName) => ({
+                clientName,
+                addedAt: "2025-01-01T00:00:00.000Z",
+                reason: "test",
+                projectHash: `hash-${clientName}`,
+            });
+            const local = structuredClone(await storageGet("papers"));
+            delete local.__syncId; // (a first sync's Memory has none)
+            local[J].provenance = prov("local-agent");
+            local[R].provenance = prov("only-local");
+            const remote = structuredClone(local);
+            delete remote[J].provenance; // a user record in the gist
+            delete remote[R];
+            remote[A].provenance = prov("gist-agent"); // the gist's record of a user paper
+            remote[G] = {
+                ...structuredClone(local[A]),
+                id: G,
+                provenance: prov("only-gist"),
+            };
+            await storageSet({ papers: local, syncPAT: "ghp_test" });
+            const stub = await page.evaluateOnNewDocument((remote) => {
+                const gist = {
+                    id: "gist-test",
+                    description:
+                        "Automated PaperMemory sync Gist. Do not edit manually.",
+                    files: {
+                        "DO_NO_EDIT__PaperMemorySyncV2.json": {
+                            filename: "DO_NO_EDIT__PaperMemorySyncV2.json",
+                            raw_url: "https://example.invalid/x",
+                        },
+                    },
+                };
+                const json = (body) =>
+                    Promise.resolve(
+                        new Response(JSON.stringify(body), {
+                            status: 200,
+                            headers: { "content-type": "application/json" },
+                        }),
+                    );
+                window.fetch = (url) =>
+                    String(url) === "https://example.invalid/x"
+                        ? json(remote)
+                        : json(String(url).includes("/gists/") ? gist : [gist]);
+                HTMLAnchorElement.prototype.click = () => {};
+                const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+                chrome.runtime.sendMessage = (payload, cb) =>
+                    payload?.type === "restartGist"
+                        ? cb({ ok: true })
+                        : send(payload, cb);
+            }, remote);
+            try {
+                await openOptions("#sync");
+                await page.click("#start-gh-sync");
+                const choose = async (label) => {
+                    await page.waitForFunction(
+                        (l) =>
+                            [
+                                ...document.querySelectorAll("#o-dialog-foot button"),
+                            ].some((b) => b.textContent === l),
+                        { timeout: 5000 },
+                        label,
+                    );
+                    await page.evaluate((l) => {
+                        [...document.querySelectorAll("#o-dialog-foot button")]
+                            .find((b) => b.textContent === l)
+                            .click();
+                    }, label);
+                };
+                await choose("Start syncing");
+                await choose("Merge both");
+                await page.waitForFunction(
+                    () =>
+                        document.getElementById("sync-status-label").textContent !==
+                        "Syncing…",
+                    { timeout: 10000 },
+                );
+                expect(
+                    await page.$eval("#sync-status-label", (el) => el.textContent),
+                ).not.toBe("Sync failed");
+                const merged = await storageGet("papers");
+                // merged from both sides: released, without projectHash
+                for (const id of [A, J]) {
+                    expect(merged[id].provenance.releasedAt).toBeTruthy();
+                    expect(merged[id].provenance.projectHash).toBeUndefined();
+                }
+                expect(merged[J].provenance.clientName).toBe("local-agent");
+                // on one side only: untouched
+                expect(merged[R].provenance).toEqual(local[R].provenance);
+                expect(merged[G].provenance).toEqual(remote[G].provenance);
+            } finally {
+                await page.removeScriptToEvaluateOnNewDocument(stub.identifier);
+                await storageSet({ syncPAT: "", syncState: false, syncTest: false });
+            }
+        });
+
+        it("merges two Memories that were both synced before: papers only, every internal entry skipped, the pairs set aside on either side kept", async function () {
+            const A = "Arxiv-1703.10593";
+            const G = "Arxiv-1703.10594";
+            const J = "JMLR-2012_bergstra12a";
+            // both were synced before: each has a device's __syncId (the test Memory has one)
+            const local = structuredClone(await storageGet("papers"));
+            expect(local.__syncId).toBeTruthy();
+            const remote = structuredClone(local);
+            remote.__syncId = "Firefox-remote";
+            remote[G] = {
+                ...structuredClone(local[A]),
+                id: G,
+                title: "Only in the gist",
+            };
+            // the pairs either side said are not duplicates: both kept, once, but those of
+            // papers in neither Memory
+            local.__notDuplicates = [
+                [A, J],
+                ["gone", A],
+            ];
+            remote.__notDuplicates = [
+                [G, A],
+                [A, J],
+            ];
+            await storageSet({ papers: local, syncPAT: "ghp_test" });
+            const stub = await page.evaluateOnNewDocument((remote) => {
+                window.__uploads = [];
+                const gist = {
+                    id: "gist-test",
+                    description:
+                        "Automated PaperMemory sync Gist. Do not edit manually.",
+                    files: {
+                        "DO_NO_EDIT__PaperMemorySyncV2.json": {
+                            filename: "DO_NO_EDIT__PaperMemorySyncV2.json",
+                            raw_url: "https://example.invalid/x",
+                        },
+                    },
+                };
+                const json = (body) =>
+                    Promise.resolve(
+                        new Response(JSON.stringify(body), {
+                            status: 200,
+                            headers: { "content-type": "application/json" },
+                        }),
+                    );
+                window.fetch = (url, opts) => {
+                    if (opts?.method === "PATCH") window.__uploads.push(opts.body);
+                    return String(url) === "https://example.invalid/x"
+                        ? json(remote)
+                        : json(String(url).includes("/gists/") ? gist : [gist]);
+                };
+                HTMLAnchorElement.prototype.click = () => {};
+                const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+                chrome.runtime.sendMessage = (payload, cb) =>
+                    payload?.type === "restartGist"
+                        ? cb({ ok: true })
+                        : send(payload, cb);
+            }, remote);
+            try {
+                await openOptions("#sync");
+                await page.click("#start-gh-sync");
+                const choose = async (label) => {
+                    await page.waitForFunction(
+                        (l) =>
+                            [
+                                ...document.querySelectorAll("#o-dialog-foot button"),
+                            ].some((b) => b.textContent === l),
+                        { timeout: 5000 },
+                        label,
+                    );
+                    await page.evaluate((l) => {
+                        [...document.querySelectorAll("#o-dialog-foot button")]
+                            .find((b) => b.textContent === l)
+                            .click();
+                    }, label);
+                };
+                await choose("Start syncing");
+                await choose("Merge both");
+                await page.waitForFunction(
+                    () =>
+                        document.getElementById("sync-status-label").textContent !==
+                        "Syncing…",
+                    { timeout: 10000 },
+                );
+                expect(
+                    await page.$eval("#sync-status-label", (el) => el.textContent),
+                ).not.toBe("Sync failed");
+                const ids = (m) => Object.keys(m).filter((k) => !k.startsWith("__"));
+                const merged = await storageGet("papers");
+                expect(ids(merged).sort()).toEqual([...ids(local), G].sort());
+                expect(merged.__dataVersion).toBe(local.__dataVersion);
+                // no device's __syncId: the background's upload adds this browser's own
+                expect(merged.__syncId).toBeUndefined();
+                expect(merged.__notDuplicates).toEqual([
+                    [A, J],
+                    [A, G],
+                ]);
+                const uploads = await page.evaluate(() => window.__uploads);
+                expect(uploads.length).toBe(1);
+                const uploaded = JSON.parse(
+                    JSON.parse(uploads[0]).files["DO_NO_EDIT__PaperMemorySyncV2.json"]
+                        .content,
+                );
+                expect(uploaded).toEqual(merged);
             } finally {
                 await page.removeScriptToEvaluateOnNewDocument(stub.identifier);
                 await storageSet({ syncPAT: "", syncState: false, syncTest: false });
@@ -1803,6 +2744,625 @@ describe("Options page", function () {
             ).toContain("Download the replaced Memory");
         });
     });
+
+    describe("Agent access: pairing requests", function () {
+        // the background's pairing requests are stubbed in the page (stubPairingRequests):
+        // it keeps them only while an agent's connection is open
+        const now = Date.now();
+        // a client's name is its own: markup and a right-to-left override stay text
+        const hostile = "<img src=x onerror=alert(1)>‮evil";
+        const requests = [
+            { requestId: "request-1", clientName: "Claude Code", requestedAt: now },
+            { requestId: "request-2", clientName: hostile, requestedAt: now + 1000 },
+        ];
+        let stubbed;
+
+        /** The options page, its pairing requests stubbed, set up */
+        const openStubbed = async (listed) => {
+            stubbed = await browser.newPage();
+            await stubbed.evaluateOnNewDocument(stubPairingRequests, listed);
+            await stubbed.goto(optionsURL, { waitUntil: "networkidle0" });
+            await stubbed.waitForFunction(
+                () => document.documentElement.dataset.optionsReady === "true",
+                { timeout: 15000 },
+            );
+            return stubbed;
+        };
+        /** The client names listed in a card, as text */
+        const names = (p, card) =>
+            p.$$eval(`${card} .agent-pairing-list .pm-row-label bdi`, (els) =>
+                els.map((el) => el.textContent),
+            );
+        const shown = (p, selector) =>
+            p.$eval(selector, (el) => !el.hidden && el.getClientRects().length > 0);
+        const outcome = (p) =>
+            p.$eval("#agent-pairing .agent-pairing-outcome", (el) => el.textContent);
+        /** Waits until both cards list exactly these client names */
+        const waitForNames = (p, expected) =>
+            p.waitForFunction(
+                (expected) =>
+                    ["#agent-pairing", "#agent-pairing-requests"].every(
+                        (card) =>
+                            JSON.stringify(
+                                [
+                                    ...document.querySelectorAll(
+                                        `${card} .agent-pairing-list .pm-row-label bdi`,
+                                    ),
+                                ].map((el) => el.textContent),
+                            ) === JSON.stringify(expected),
+                    ),
+                { timeout: 5000 },
+                expected,
+            );
+
+        // pairing rows ignore clicks for 1 s after they appeared or moved
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 1200));
+
+        afterEach(async function () {
+            await stubbed?.close();
+            stubbed = null;
+        });
+
+        it("lists every request at the top and in Agent access, with a red dot on Agent access, kept current", async function () {
+            const p = await openStubbed(requests);
+            const listed = ["Claude Code", hostile];
+            expect(await names(p, "#agent-pairing")).toEqual(listed);
+            expect(await names(p, "#agent-pairing-requests")).toEqual(listed);
+            expect(await p.$$eval(".agent-pairing-list img", (els) => els.length)).toBe(
+                0,
+            );
+            expect(await shown(p, "#agent-pairing")).toBe(true);
+            expect(await shown(p, "#agent-pairing-requests")).toBe(true);
+            expect(await shown(p, "#agent-nav-dot")).toBe(true);
+            // Allow, in Agent access
+            await settle();
+            await p.click("#agent-pairing-requests .agent-pairing-list .pm-row button");
+            await p.waitForFunction(() => window.__pairing.decisions.length === 1);
+            expect(await p.evaluate(() => window.__pairing.decisions)).toEqual([
+                { type: "agent-pair-decision", requestId: "request-1", allow: true },
+            ]);
+            await waitForNames(p, [hostile]);
+            expect(await outcome(p)).toBe(
+                "Allowed Claude Code. Go back to it and tell it you allowed it.",
+            );
+            expect(await shown(p, "#agent-nav-dot")).toBe(true);
+            // Deny, at the top: none waits, the dot goes, the cards keep the outcome
+            await settle(); // request-2 moved to the top
+            const deny = await p.$$("#agent-pairing .agent-pairing-list button");
+            await deny[1].click();
+            await waitForNames(p, []);
+            expect(await p.evaluate(() => window.__pairing.decisions.at(-1))).toEqual({
+                type: "agent-pair-decision",
+                requestId: "request-2",
+                allow: false,
+            });
+            expect(await outcome(p)).toBe(`Denied ${hostile}.`);
+            expect(await shown(p, "#agent-nav-dot")).toBe(false);
+            expect(await shown(p, "#agent-pairing")).toBe(true);
+            // a new request, while the page is open: the background says the list
+            // changed
+            await p.evaluate(() => {
+                window.__pairing.requests = [
+                    { requestId: "request-3", clientName: "Codex", requestedAt: 0 },
+                ];
+            });
+            await notifyPairingChanged(browser);
+            await waitForNames(p, ["Codex"]);
+            expect(await shown(p, "#agent-nav-dot")).toBe(true);
+            // answered elsewhere (another options tab) before this page heard of it
+            await p.evaluate(() => (window.__pairing.requests = []));
+            await settle();
+            await p.click("#agent-pairing .agent-pairing-list .pm-row button");
+            await p.waitForFunction(
+                () =>
+                    document.querySelector("#agent-pairing .agent-pairing-outcome")
+                        .textContent ===
+                    "This pairing request has expired or was already answered.",
+                { timeout: 5000 },
+            );
+            await waitForNames(p, []);
+            expect(await shown(p, "#agent-nav-dot")).toBe(false);
+        });
+
+        it("ignores clicks on a pairing row for 1 s after it appeared or moved", async function () {
+            const p = await openStubbed([]);
+            const decisions = () => p.evaluate(() => window.__pairing.decisions.length);
+            const first = "#agent-pairing .agent-pairing-list .pm-row button";
+            await p.evaluate(
+                (listed) => (window.__pairing.requests = listed),
+                [requests[0]],
+            );
+            await notifyPairingChanged(browser);
+            await waitForNames(p, ["Claude Code"]);
+            // just appeared: the click does nothing
+            expect(await p.$eval(first, (el) => el.disabled)).toBe(true);
+            await p.click(first);
+            expect(await decisions()).toBe(0);
+            await settle();
+            expect(await p.$eval(first, (el) => el.disabled)).toBe(false);
+            // a second request below it, settled too
+            await p.evaluate(
+                (listed) => (window.__pairing.requests = listed),
+                [requests[0], requests[1]],
+            );
+            await notifyPairingChanged(browser);
+            await waitForNames(p, ["Claude Code", hostile]);
+            await settle();
+            // the first one goes away: the second slides to its position, where the
+            // user's click was aimed at another agent
+            await p.evaluate(
+                (listed) => (window.__pairing.requests = listed),
+                [requests[1]],
+            );
+            await notifyPairingChanged(browser);
+            await waitForNames(p, [hostile]);
+            await p.click(first);
+            // even with the button enabled, the click handler ignores the click
+            await p.$eval(first, (el) => (el.disabled = false));
+            await p.click(first);
+            expect(await decisions()).toBe(0);
+            // after 1 s the click is taken
+            await settle();
+            await p.click(first);
+            await p.waitForFunction(() => window.__pairing.decisions.length === 1);
+            expect(await p.evaluate(() => window.__pairing.decisions)).toEqual([
+                { type: "agent-pair-decision", requestId: "request-2", allow: true },
+            ]);
+        });
+
+        it("shows no card and no dot when no request waits, until one does", async function () {
+            const p = await openStubbed([]);
+            expect(await shown(p, "#agent-pairing")).toBe(false);
+            expect(await shown(p, "#agent-pairing-requests")).toBe(false);
+            expect(await shown(p, "#agent-nav-dot")).toBe(false);
+            await p.evaluate(
+                (listed) => (window.__pairing.requests = listed),
+                requests,
+            );
+            await notifyPairingChanged(browser);
+            await waitForNames(p, ["Claude Code", hostile]);
+            expect(await shown(p, "#agent-nav-dot")).toBe(true);
+            // the request ended (its agent session closed): gone without a reload
+            await p.evaluate(() => (window.__pairing.requests = []));
+            await notifyPairingChanged(browser);
+            await waitForNames(p, []);
+            expect(await shown(p, "#agent-pairing")).toBe(false);
+            expect(await shown(p, "#agent-nav-dot")).toBe(false);
+        });
+
+        it("says when each request was made, with the date unless today, how many sessions wait and their folders, when a client of that name was revoked, and what Deny does", async function () {
+            const earlier = Date.now() - 2 * 24 * 3600 * 1000;
+            const today = Date.now();
+            const revokedAt = "2026-03-01T10:00:00.000Z";
+            // a folder's name is an agent's: markup and a right-to-left override stay text
+            const hostileFolder = "<img src=x onerror=alert(1)>‮evil";
+            const p = await openStubbed([
+                { requestId: "request-1", clientName: "Codex", requestedAt: earlier },
+                {
+                    requestId: "request-2",
+                    clientName: "Claude Code",
+                    requestedAt: today,
+                    sessions: 3,
+                },
+                {
+                    requestId: "request-3",
+                    clientName: "Gemini",
+                    requestedAt: today,
+                    sessions: 3,
+                    folders: ["PaperMemory", "thesis", "~"],
+                    revokedAt,
+                },
+                {
+                    requestId: "request-4",
+                    clientName: "Aider",
+                    requestedAt: today,
+                    sessions: 1,
+                    folders: [hostileFolder],
+                },
+            ]);
+            const help = await p.$$eval(
+                "#agent-pairing .agent-pairing-list .pm-row",
+                (rows) =>
+                    rows.map((row) =>
+                        [...row.querySelectorAll(".pm-row-help")].map(
+                            (el) => el.textContent,
+                        ),
+                    ),
+            );
+            const [date, earlierTime, todayTime, revokedDate] = await p.evaluate(
+                (earlier, today, revokedAt) => {
+                    const time = (t) =>
+                        new Date(t).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                        });
+                    return [
+                        new Date(earlier).toLocaleDateString(),
+                        time(earlier),
+                        time(today),
+                        new Date(revokedAt).toLocaleDateString(),
+                    ];
+                },
+                earlier,
+                today,
+                revokedAt,
+            );
+            const asked = "to search your Memory and add papers to it";
+            const deny =
+                "Deny refuses this request and, for one minute, any new pairing request.";
+            expect(help).toEqual([
+                [`Asked on ${date} at ${earlierTime} ${asked}`, deny],
+                [`Asked at ${todayTime} ${asked}`, "3 sessions waiting", deny],
+                [
+                    `Asked at ${todayTime} ${asked}`,
+                    "3 sessions waiting: PaperMemory, thesis, ~",
+                    `Paired before, revoked on ${revokedDate}`,
+                    deny,
+                ],
+                [
+                    `Asked at ${todayTime} ${asked}`,
+                    `1 session waiting: ${hostileFolder}`,
+                    deny,
+                ],
+            ]);
+            // each folder in its own box, as text
+            const folders = await p.$$eval(
+                "#agent-pairing .agent-pairing-list .pm-row-help bdi",
+                (els) => els.map((el) => el.textContent),
+            );
+            expect(folders).toEqual(["PaperMemory", "thesis", "~", hostileFolder]);
+            expect(await p.$$eval(".agent-pairing-list img", (els) => els.length)).toBe(
+                0,
+            );
+        });
+
+        it("says when a client of that name was revoked, also once the revoke record is written after its request was listed", async function () {
+            // a revoked agent pairs again at once: its request can be listed before the
+            // background has written the revoke record, and no other change follows
+            const revokedAt = "2026-03-01T10:00:00.000Z";
+            const request = {
+                requestId: "request-1",
+                clientName: "Codex",
+                requestedAt: now,
+            };
+            const p = await openStubbed([request]);
+            await waitForNames(p, ["Codex"]);
+            const helps = await p.$$eval(
+                "#agent-pairing .agent-pairing-list .pm-row-help",
+                (els) => els.map((el) => el.textContent),
+            );
+            expect(helps.filter((t) => t.startsWith("Paired before"))).toEqual([]);
+            await p.evaluate(
+                (listed) => (window.__pairing.requests = listed),
+                [{ ...request, revokedAt }],
+            );
+            const revoked = `Paired before, revoked on ${await p.evaluate(
+                (t) => new Date(t).toLocaleDateString(),
+                revokedAt,
+            )}`;
+            try {
+                await storageSet({
+                    agentRevokes: [
+                        { clientId: "client-1", clientName: "Codex", revokedAt },
+                    ],
+                });
+                await p.waitForFunction(
+                    (revoked) =>
+                        [
+                            ...document.querySelectorAll(
+                                "#agent-pairing .agent-pairing-list .pm-row-help",
+                            ),
+                        ].some((el) => el.textContent === revoked),
+                    { timeout: 5000 },
+                    revoked,
+                );
+            } finally {
+                await page.evaluate(
+                    () =>
+                        new Promise((r) =>
+                            chrome.storage.local.remove("agentRevokes", r),
+                        ),
+                );
+            }
+        });
+
+        it("says what Revoke and the Agent access switch do", async function () {
+            const p = await openStubbed([]);
+            const text = (selector) =>
+                p.$eval(selector, (el) => el.textContent.replace(/\s+/g, " ").trim());
+            expect(
+                await text("[data-k='agents ai mcp paired clients revoke pairing'] p"),
+            ).toBe(
+                "The agents you allowed. A revoked agent must ask for your OK again before it can use your Memory.",
+            );
+            const toggleRow = await p.$eval("#agent-access-toggle", (el) =>
+                el
+                    .closest("label")
+                    .querySelector(".pm-row-help")
+                    .textContent.replace(/\s+/g, " "),
+            );
+            expect(toggleRow).toContain(
+                "Turning it off disconnects every agent, and keeps them paired.",
+            );
+        });
+
+        it("keeps long names, and names with stacked marks, inside their rows, clear of the buttons and of the lines under them", async function () {
+            const long = "W".repeat(64);
+            const stacked = `Z${"\u0351\u0352\u0353\u0354\u0355\u0356".repeat(8)}algo`;
+            await storageSet({
+                agentClients: {
+                    "client-long": {
+                        clientName: long,
+                        secretHash: "0".repeat(64),
+                        pairedAt: new Date().toISOString(),
+                        lastSeenAt: new Date().toISOString(),
+                    },
+                },
+            });
+            try {
+                const p = await openStubbed([
+                    {
+                        requestId: "request-1",
+                        clientName: long,
+                        requestedAt: 1,
+                        sessions: 2,
+                    },
+                    {
+                        requestId: "request-2",
+                        clientName: stacked,
+                        requestedAt: 2,
+                        sessions: 2,
+                    },
+                    { requestId: "request-3", clientName: "Codex", requestedAt: 3 },
+                ]);
+                const rows = await p.$$eval(
+                    [
+                        "#agent-pairing .agent-pairing-list .pm-row",
+                        "#agent-pairing-requests .agent-pairing-list .pm-row",
+                        // a client's row, not its switch's
+                        "#agent-clients-list .pm-row:not(.o-agent-permission)",
+                    ].join(", "),
+                    (rows) =>
+                        rows.map((row) => {
+                            const box = (el) => el.getBoundingClientRect().toJSON();
+                            const name = row.querySelector("bdi");
+                            return {
+                                row: box(row),
+                                name: box(name),
+                                // Allow and Deny, or Revoke
+                                buttons: box(
+                                    row.querySelector(".o-btns") ??
+                                        row.querySelector("button"),
+                                ),
+                                helps: [...row.querySelectorAll(".pm-row-help")].map(
+                                    box,
+                                ),
+                                // what a mark draws beyond the name's box is not shown
+                                clipped: [name, row].every(
+                                    (el) => getComputedStyle(el).overflow === "hidden",
+                                ),
+                                card: box(row.closest(".o-card")),
+                            };
+                        }),
+                );
+                expect(rows).toHaveLength(7);
+                for (const { row, name, buttons, helps, clipped, card } of rows) {
+                    expect(clipped).toBe(true);
+                    expect(name.right).toBeLessThanOrEqual(buttons.left);
+                    expect(name.left).toBeGreaterThanOrEqual(row.left);
+                    expect(name.top).toBeGreaterThanOrEqual(row.top);
+                    expect(row.right).toBeLessThanOrEqual(card.right);
+                    for (const help of helps) {
+                        expect(help.top).toBeGreaterThanOrEqual(name.bottom);
+                        expect(help.bottom).toBeLessThanOrEqual(row.bottom);
+                    }
+                }
+                // the long name wraps instead of widening the page
+                expect(rows[0].name.height).toBeGreaterThan(rows[2].name.height);
+                expect(
+                    await p.evaluate(
+                        () =>
+                            document.documentElement.scrollWidth <=
+                            document.documentElement.clientWidth,
+                    ),
+                ).toBe(true);
+            } finally {
+                await page.evaluate(
+                    () =>
+                        new Promise((r) =>
+                            chrome.storage.local.remove("agentClients", r),
+                        ),
+                );
+            }
+        });
+
+        it("has a switch per Paired client, off, that asks before letting it delete papers agents added to its projects, and turns off without asking", async function () {
+            const toggle = "#agent-delete-client-switch";
+            await storageSet({
+                agentClients: {
+                    "client-switch": {
+                        clientName: "Codex",
+                        secretHash: "0".repeat(64),
+                        pairedAt: new Date().toISOString(),
+                        lastSeenAt: new Date().toISOString(),
+                    },
+                },
+            });
+            // the background writes it (agentAccess.js), then the list is shown again
+            const written = (value) =>
+                waitForStorage(
+                    (value) =>
+                        new Promise((r) =>
+                            chrome.storage.local.get(
+                                "agentClients",
+                                ({ agentClients }) =>
+                                    r(
+                                        agentClients["client-switch"]
+                                            .deleteProjectAdditions === value,
+                                    ),
+                            ),
+                        ),
+                    value,
+                );
+            const shown = (p, checked) =>
+                p.waitForFunction(
+                    (selector, checked) =>
+                        document.querySelector(selector)?.checked === checked,
+                    { timeout: 5000 },
+                    toggle,
+                    checked,
+                );
+            const focused = (p) => p.evaluate(() => document.activeElement?.id);
+            try {
+                const p = await openStubbed([]);
+                // its label and help; its group is named after the client
+                expect(
+                    await p.$eval(toggle, (el) => ({
+                        checked: el.checked,
+                        label: el.closest("label").querySelector(".pm-row-label")
+                            .textContent,
+                        help: el.closest("label").querySelector(".pm-row-help")
+                            .textContent,
+                        group: document.getElementById(
+                            el
+                                .closest("[role='group']")
+                                .getAttribute("aria-labelledby"),
+                        ).textContent,
+                    })),
+                ).toEqual({
+                    checked: false,
+                    label: "Can delete papers agents added to its projects, even ones you've reviewed",
+                    help: "Never the papers you added. When off, it can delete only the papers it added that you have not reviewed yet.",
+                    group: "Codex",
+                });
+                // turning it on asks first: Cancel keeps it off
+                await p.click(toggle);
+                await p.waitForSelector("#o-dialog[open]");
+                expect(
+                    await p.evaluate(() => ({
+                        title: document.getElementById("o-dialog-title").textContent,
+                        body: [...document.querySelectorAll("#o-dialog-body p")].map(
+                            (el) => el.textContent,
+                        ),
+                        name: document.querySelector("#o-dialog-body bdi").textContent,
+                        buttons: [
+                            ...document.querySelectorAll("#o-dialog-foot button"),
+                        ].map((b) => [b.textContent, b.className]),
+                    })),
+                ).toEqual({
+                    title: "Let this agent delete papers you've reviewed?",
+                    body: [
+                        "Codex will be able to delete papers agents added to its projects, including ones you've reviewed and edited. A mistaken agent, or one tricked by a web page it read, could remove them without asking you.",
+                        "Deleted papers can only be recovered from a backup (Settings → Automatic backups).",
+                    ],
+                    name: "Codex",
+                    buttons: [
+                        ["Cancel", "pm-btn pm-btn-ghost"],
+                        ["Turn on", "pm-btn pm-btn-danger-solid"],
+                    ],
+                });
+                expect(
+                    await p.$eval("#o-dialog-body a", (a) => a.getAttribute("href")),
+                ).toBe("#automatic-backups");
+                await p.click('#o-dialog-foot button[value=""]');
+                await p.waitForFunction(
+                    () => !document.getElementById("o-dialog").open,
+                );
+                expect(await p.$eval(toggle, (el) => el.checked)).toBe(false);
+                expect(
+                    (await storageGet("agentClients"))["client-switch"],
+                ).not.toHaveProperty("deleteProjectAdditions");
+                // Turn on: the background writes it, and the switch keeps the focus
+                await p.click(toggle);
+                await p.waitForSelector("#o-dialog[open]");
+                await p.click('#o-dialog-foot button[value="ok"]');
+                await written(true);
+                await shown(p, true);
+                expect(await focused(p)).toBe("agent-delete-client-switch");
+                // kept: the page loaded again shows it on
+                await p.reload({ waitUntil: "networkidle0" });
+                await p.waitForFunction(
+                    () => document.documentElement.dataset.optionsReady === "true",
+                    { timeout: 15000 },
+                );
+                await shown(p, true);
+                // off, with the keyboard, without asking
+                await p.focus(toggle);
+                await p.keyboard.press("Space");
+                await written(false);
+                await shown(p, false);
+                expect(await p.$("#o-dialog[open]")).toBeNull();
+                expect(await focused(p)).toBe("agent-delete-client-switch");
+            } finally {
+                await page.evaluate(
+                    () =>
+                        new Promise((r) =>
+                            chrome.storage.local.remove("agentClients", r),
+                        ),
+                );
+            }
+        });
+    });
+
+    describe("Agent access: status", function () {
+        // the background's status is stubbed in the page (stubAgentStatus), with Agent
+        // access on: a test browser has neither its permission nor a Native host
+        const UPDATE =
+            "Update available: run npx -y papermemory-mcp@latest install, then restart your agent sessions.";
+        const status = (hostVersion, protocolMax = PROTOCOL_MAX) => ({
+            connected: true,
+            hostVersion,
+            protocolMin: PROTOCOL_MIN,
+            protocolMax,
+        });
+        let stubbed;
+
+        /** Waits until the page shows this status line, with this update line or none */
+        const waitForStatus = (expected) =>
+            stubbed.waitForFunction(
+                (expected) => {
+                    const shown = (el) => el.getClientRects().length > 0;
+                    const line = [...document.querySelectorAll(".agent-status")].find(
+                        shown,
+                    );
+                    const update = document.getElementById("agent-update-available");
+                    const state = {
+                        status: line?.id ?? null,
+                        update: shown(update)
+                            ? update.textContent.replace(/\s+/g, " ").trim()
+                            : null,
+                    };
+                    return JSON.stringify(state) === JSON.stringify(expected);
+                },
+                { timeout: 5000 },
+                expected,
+            );
+
+        afterEach(async function () {
+            await stubbed?.close();
+            stubbed = null;
+        });
+
+        it("says an update is available only when connected tools are older than PaperMemory recommends", async function () {
+            stubbed = await browser.newPage();
+            await stubbed.evaluateOnNewDocument(stubAgentStatus, status("0.0.1"));
+            await stubbed.goto(optionsURL, { waitUntil: "networkidle0" });
+            const connected = "agent-status-connected";
+            await waitForStatus({ status: connected, update: UPDATE });
+            // the page asks the background again every 2 s
+            const answer = (s) =>
+                stubbed.evaluate((s) => (window.__agentStatus = s), s);
+            await answer(status(RECOMMENDED_AGENT_TOOLS_VERSION));
+            await waitForStatus({ status: connected, update: null });
+            await answer(status("999.0.0"));
+            await waitForStatus({ status: connected, update: null });
+            await answer(status("0.0.1"));
+            await waitForStatus({ status: connected, update: UPDATE });
+            // too old to share a protocol version: outdated, which says what to run
+            await answer(status("0.0.1", PROTOCOL_MIN - 1));
+            await waitForStatus({ status: "agent-status-outdated", update: null });
+        });
+    });
 });
 
 // The owner's "tag merge / accepted preprint doesn't work": with sync on, a change made
@@ -1994,25 +3554,75 @@ describe("Options page: changes made after the background restarted are synced",
         expect(await page.$('.o-tagrow[data-tag="GAN"]')).toBe(null);
     });
 
-    it("an accepted preprint proposal is uploaded, and is still there when the page opens again", async function () {
-        await openOptions("#preprint-matching");
-        await stopServiceWorker();
-        await page.click("#start-matching");
-        await page.waitForFunction(
-            () =>
-                document
-                    .getElementById("matching-status")
-                    .textContent.startsWith("Done"),
-            { timeout: 20000 },
+    it("a published version accepted in the full Memory is uploaded, and is still there when the page opens again", async function () {
+        // the full Memory's Unpublished list (the options page's link): 900px and wider
+        const viewport = page.viewport();
+        await page.setViewport({ width: 1440, height: 900 });
+        const openMemory = async () => {
+            await page.goto("about:blank");
+            await page.goto(`${base}/fullMemory.html#unpublished`, {
+                waitUntil: "networkidle0",
+            });
+            await page.waitForFunction(() => window.__pmFullMemoryReady === true, {
+                timeout: 15000,
+            });
+        };
+        try {
+            await openMemory();
+            await stopServiceWorker();
+            await page.click("#m-pubrun-start");
+            await page.waitForSelector('.m-pubrun-row [data-pub="accept"]', {
+                timeout: 20000,
+            });
+            await page.click('.m-pubrun-row [data-pub="accept"]');
+            await waitForUpload(
+                (gistPapers) => !!gistPapers["JMLR-2012_bergstra12a"].venue,
+            );
+            await openMemory();
+            expect(
+                (await storageGet("papers"))["JMLR-2012_bergstra12a"].venue,
+            ).not.toBe("");
+        } finally {
+            await page.setViewport(viewport);
+        }
+    });
+
+    it("a pair set aside as not duplicates in the full Memory is uploaded, and still set aside when the page opens again", async function () {
+        const A = "Arxiv-1703.10593";
+        const B = "Arxiv-1703.10594"; // a second record of A's paper (the same title)
+        const local = await storageGet("papers");
+        local[B] = { ...structuredClone(local[A]), id: B };
+        await page.evaluate(
+            (papers) => new Promise((r) => chrome.storage.local.set({ papers }, r)),
+            local,
         );
-        await page.click("#updates-to-confirm .o-update .pm-btn-primary");
-        await waitForUpload(
-            (gistPapers) => !!gistPapers["JMLR-2012_bergstra12a"].venue,
-        );
-        await openOptions("#preprint-matching");
-        expect((await storageGet("papers"))["JMLR-2012_bergstra12a"].venue).not.toBe(
-            "",
-        );
+        gistContent = JSON.stringify({ ...local, __syncId: "Firefox-other" });
+        const viewport = page.viewport();
+        await page.setViewport({ width: 1440, height: 900 });
+        const openMemory = async () => {
+            await page.goto("about:blank");
+            await page.goto(`${base}/fullMemory.html`, { waitUntil: "networkidle0" });
+            await page.waitForFunction(() => window.__pmFullMemoryReady === true, {
+                timeout: 15000,
+            });
+        };
+        try {
+            await openMemory();
+            await stopServiceWorker();
+            await page.click("#m-duplicates");
+            await page.waitForSelector('.m-dup-row [data-dup="dismiss"]');
+            await page.click('.m-dup-row [data-dup="dismiss"]');
+            await waitForUpload(
+                (gistPapers) =>
+                    JSON.stringify(gistPapers.__notDuplicates) ===
+                    JSON.stringify([[A, B]]),
+            );
+            await openMemory();
+            expect((await storageGet("papers")).__notDuplicates).toEqual([[A, B]]);
+            expect(await page.$eval("#m-duplicates", (a) => a.hidden)).toBe(true);
+        } finally {
+            await page.setViewport(viewport);
+        }
     });
 
     it("two quick changes: uploads run one at a time, the gist ends with the last Memory", async function () {
@@ -2034,5 +3644,28 @@ describe("Options page: changes made after the background restarted are synced",
         await sleep(500); // nothing else arrives
         expect(JSON.parse(gistContent)["Arxiv-1703.10593"].tags).toEqual([]);
         expect((await storageGet("papers"))["Arxiv-1703.10593"].tags).toEqual([]);
+    });
+
+    it("a pull of this browser's own upload writes nothing back; Sync now only uploads", async function () {
+        // the gist holds this browser's last upload, older than its Memory now (a copy
+        // written back would undo what changed since, e.g. a paper an agent added)
+        const local = await storageGet("papers");
+        const older = structuredClone(local);
+        delete older["JMLR-2012_bergstra12a"];
+        gistContent = JSON.stringify({ ...older, __syncId: "Chrome-this" });
+        const revision = await storageGet("papersRevision");
+        await openOptions("#sync"); // pulls the gist
+        expect(await storageGet("papersRevision")).toBe(revision);
+        expect(await storageGet("papers")).toEqual(local);
+        const answer = await page.evaluate(
+            () =>
+                new Promise((r) =>
+                    chrome.runtime.sendMessage({ type: "pullSync", report: true }, r),
+                ),
+        );
+        expect(answer).toEqual({ ok: true, sameDevice: true });
+        await page.click("#sync-now");
+        await waitForUpload((gistPapers) => !!gistPapers["JMLR-2012_bergstra12a"]);
+        expect(await storageGet("papersRevision")).toBe(revision);
     });
 });

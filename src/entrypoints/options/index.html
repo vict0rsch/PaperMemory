@@ -4,6 +4,8 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>PaperMemory Settings</title>
+        <link rel="icon" type="image/png" sizes="16x16" href="/icons/icon-16.png" />
+        <link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-32.png" />
         <meta name="manifest.open_in_tab" content="true" />
         <link rel="stylesheet" type="text/css" href="/tokens.css" wxt-ignore />
         <link rel="stylesheet" type="text/css" href="/components.css" wxt-ignore />
@@ -41,15 +43,25 @@
                         ><span class="pm-spacer"></span><span class="pm-count"></span
                     ></a>
                     <a href="#tags" data-nav="tags"
-                        ><i data-i="tag"></i><span>Tags &amp; matching</span
+                        ><i data-i="tag"></i><span>Tags</span
+                        ><span class="pm-spacer"></span><span class="pm-count"></span
+                    ></a>
+                    <a href="#matching" data-nav="matching"
+                        ><i data-i="link"></i><span>Preprint matching</span
                         ><span class="pm-spacer"></span><span class="pm-count"></span
                     ></a>
                     <a href="#data" data-nav="data"
-                        ><i data-i="download"></i><span>Import &amp; export</span
+                        ><i data-i="download"></i><span>Data management</span
                         ><span class="pm-spacer"></span><span class="pm-count"></span
                     ></a>
                     <a href="#sync" data-nav="sync"
                         ><i data-i="cloud"></i><span>Sync</span
+                        ><span class="pm-spacer"></span><span class="pm-count"></span
+                    ></a>
+                    <a href="#agent-access" data-nav="agent-access"
+                        ><i data-i="code"></i><span>Agent access</span
+                        ><span class="pm-dot is-error" id="agent-nav-dot" hidden
+                            ><span class="o-sr">: pairing requests waiting</span></span
                         ><span class="pm-spacer"></span><span class="pm-count"></span
                     ></a>
                     <a href="#keyboard" data-nav="keyboard"
@@ -73,6 +85,28 @@
                     <button type="button" class="pm-btn pm-btn-sm" id="search-clear">
                         Clear search
                     </button>
+                </div>
+
+                <!-- the agents' pairing requests waiting for the user, also listed in
+                     Agent access (agentAccessUI.js): a decision to make -->
+                <div
+                    class="o-card o-agent o-agent-pairing"
+                    id="agent-pairing"
+                    aria-labelledby="agent-pairing-title"
+                    hidden
+                >
+                    <div class="o-card-head">
+                        <div>
+                            <h3 id="agent-pairing-title">Agent pairing requests</h3>
+                            <p>
+                                Only allow an agent you are using right now. You can
+                                revoke it later in
+                                <a href="#agent-access">Agent access</a>.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="agent-pairing-list"></div>
+                    <p class="o-status agent-pairing-outcome" role="status"></p>
                 </div>
 
                 <!-- ================= GENERAL ================= -->
@@ -488,9 +522,9 @@
                     </div>
                 </section>
 
-                <!-- ================= TAGS & MATCHING ================= -->
+                <!-- ================= TAGS ================= -->
                 <section class="o-section" id="tags" aria-labelledby="tags-title">
-                    <h2 class="o-section-title" id="tags-title">Tags &amp; matching</h2>
+                    <h2 class="o-section-title" id="tags-title">Tags</h2>
                     <div
                         class="o-card"
                         id="auto-tagging"
@@ -645,53 +679,189 @@
                             ></p>
                         </div>
                     </div>
+                </section>
+
+                <!-- ================= PREPRINT MATCHING ================= -->
+                <section
+                    class="o-section"
+                    id="matching"
+                    aria-labelledby="matching-title"
+                >
+                    <h2 class="o-section-title" id="matching-title">
+                        Preprint matching
+                    </h2>
 
                     <div class="o-card">
                         <div
                             class="pm-row o-row"
                             id="preprint-matching"
                             data-s
-                            data-k="preprint matching publication venue published arxiv dblp crossref semantic scholar"
+                            data-k="preprint matching publication venue published unpublished arxiv dblp crossref semantic scholar"
                         >
                             <div class="pm-row-text">
                                 <div class="pm-row-label">
                                     Find published versions of preprints
                                 </div>
                                 <div class="pm-row-help">
-                                    <span id="preprints-help"></span> PaperMemory looks
-                                    them up on DBLP, CrossRef, Semantic Scholar and
-                                    OpenAlex, and asks before changing anything.
+                                    In the Memory, the Unpublished list has the papers
+                                    with no venue yet: PaperMemory looks them up on
+                                    DBLP, CrossRef, Semantic Scholar and OpenAlex, and
+                                    asks before changing anything.
                                 </div>
                             </div>
+                            <a
+                                class="pm-btn"
+                                id="open-unpublished"
+                                href="/fullMemory.html#unpublished"
+                                target="_blank"
+                                aria-label="Open the unpublished papers (opens in a new tab)"
+                                data-tip="Open the Memory's Unpublished list in a new tab"
+                                >Open unpublished papers
+                                <i data-i="open" class="pm-i-sm"></i
+                            ></a>
+                        </div>
+                        <div
+                            class="pm-row o-row o-token"
+                            id="s2-key"
+                            data-s
+                            data-k="semantic scholar api key rate limit 429 too many requests"
+                        >
+                            <div class="pm-row-text">
+                                <label class="pm-row-label" for="s2-key-input"
+                                    >Semantic Scholar API key</label
+                                >
+                                <div class="pm-row-help">
+                                    Optional. With your own free key, Semantic Scholar
+                                    limits your requests only, not everyone's at once,
+                                    so fewer lookups fail. Your key is stored in this
+                                    browser's extension storage and only sent to
+                                    Semantic Scholar's API.
+                                    <a
+                                        class="pm-out"
+                                        href="https://www.semanticscholar.org/product/api#api-key-form"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        data-tip="Request a key from Semantic Scholar"
+                                        >Request a key</a
+                                    >
+                                </div>
+                                <div
+                                    class="pm-field-msg"
+                                    id="s2-key-feedback"
+                                    role="status"
+                                ></div>
+                            </div>
+                            <input
+                                class="pm-input o-pat"
+                                id="s2-key-input"
+                                type="password"
+                                autocomplete="off"
+                                spellcheck="false"
+                            />
+                            <button type="button" id="save-s2-key" class="pm-btn">
+                                Save
+                            </button>
                             <button
                                 type="button"
-                                class="pm-btn pm-btn-primary"
-                                id="start-matching"
+                                id="clear-s2-key"
+                                class="pm-btn pm-btn-ghost"
                             >
-                                Check preprints
+                                Clear
                             </button>
                         </div>
-                        <div class="o-matching" id="matching-progress-container" hidden>
-                            <div class="o-progress">
-                                <div id="manual-parsing-progress-bar"></div>
+                        <div
+                            class="pm-row o-row o-token"
+                            id="openalex-key"
+                            data-s
+                            data-k="openalex api key rate limit 429 too many requests daily budget"
+                        >
+                            <div class="pm-row-text">
+                                <label class="pm-row-label" for="openalex-key-input"
+                                    >OpenAlex API key</label
+                                >
+                                <div class="pm-row-help">
+                                    Optional. Without a key, OpenAlex allows about 100
+                                    lookups a day, so lookups there often fail. Your own
+                                    free key allows ten times more. Your key is stored
+                                    in this browser's extension storage and only sent to
+                                    OpenAlex's API.
+                                    <a
+                                        class="pm-out"
+                                        href="https://openalex.org/settings/api"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        data-tip="Request a key from OpenAlex"
+                                        >Request a key</a
+                                    >
+                                </div>
+                                <div
+                                    class="pm-field-msg"
+                                    id="openalex-key-feedback"
+                                    role="status"
+                                ></div>
                             </div>
-                            <div
-                                class="o-matching-status"
-                                id="matching-status"
-                                aria-live="polite"
+                            <input
+                                class="pm-input o-pat"
+                                id="openalex-key-input"
+                                type="password"
+                                autocomplete="off"
+                                spellcheck="false"
+                            />
+                            <button type="button" id="save-openalex-key" class="pm-btn">
+                                Save
+                            </button>
+                            <button
+                                type="button"
+                                id="clear-openalex-key"
+                                class="pm-btn pm-btn-ghost"
                             >
-                                <span>
-                                    <span id="matching-status-index"></span> /
-                                    <span id="matching-status-total"></span>
-                                </span>
-                                <span id="matching-status-title"></span>
-                                <span class="o-muted"
-                                    >Looking on
-                                    <span id="matching-status-provider"></span
-                                ></span>
-                            </div>
+                                Clear
+                            </button>
                         </div>
-                        <div class="o-updates" id="updates-to-confirm"></div>
+                        <div
+                            class="pm-row o-row o-token"
+                            id="crossref-email"
+                            data-s
+                            data-k="crossref contact email mailto polite pool rate limit"
+                        >
+                            <div class="pm-row-text">
+                                <label class="pm-row-label" for="crossref-email-input"
+                                    >Contact email for Crossref</label
+                                >
+                                <div class="pm-row-help">
+                                    Optional. Crossref answers faster when requests
+                                    carry a contact email, and limits requests per
+                                    email. Without yours, PaperMemory sends its
+                                    maintainer's, shared by every user.
+                                </div>
+                                <div
+                                    class="pm-field-msg"
+                                    id="crossref-email-feedback"
+                                    role="status"
+                                ></div>
+                            </div>
+                            <input
+                                class="pm-input o-pat"
+                                id="crossref-email-input"
+                                type="text"
+                                autocomplete="off"
+                                spellcheck="false"
+                            />
+                            <button
+                                type="button"
+                                id="save-crossref-email"
+                                class="pm-btn"
+                            >
+                                Save
+                            </button>
+                            <button
+                                type="button"
+                                id="clear-crossref-email"
+                                class="pm-btn pm-btn-ghost"
+                            >
+                                Clear
+                            </button>
+                        </div>
                         <div
                             class="pm-row o-row"
                             data-s
@@ -721,7 +891,7 @@
 
                 <!-- ================= IMPORT & EXPORT ================= -->
                 <section class="o-section" id="data" aria-labelledby="data-title">
-                    <h2 class="o-section-title" id="data-title">Import &amp; export</h2>
+                    <h2 class="o-section-title" id="data-title">Data management</h2>
                     <div class="o-card">
                         <div class="o-io">
                             <div
@@ -808,19 +978,23 @@
                             <div
                                 id="import-papers"
                                 data-s
-                                data-k="import urls json list add papers file"
+                                data-k="import urls doi json list add papers file"
                             >
                                 <h4>Import papers from URLs</h4>
                                 <p>
-                                    A .json list of paper URLs, optionally with tags and
-                                    a code link. Papers are fetched one at a time.
+                                    A .json list of paper URLs or DOIs, optionally with
+                                    tags and a code link. Papers are fetched one at a
+                                    time.
                                 </p>
                                 <details class="o-format">
                                     <summary>See the format</summary>
                                     <p>
                                         A list where each entry is a paper URL (PDF or
-                                        abstract page, from a supported source) or an
-                                        object with a <code>url</code> and, optionally,
+                                        abstract page, from a supported source), a DOI
+                                        (<code>10.…</code>, <code>doi:10.…</code> or a
+                                        doi.org URL, read from the publisher's page it
+                                        leads to), or an object with a
+                                        <code>url</code> and, optionally,
                                         <code>codeLink</code> and <code>tags</code>.
                                         With Sync on, the gist is updated once every
                                         paper is imported.
@@ -891,6 +1065,34 @@
                                     >
                                 </div>
                             </div>
+                        </div>
+                        <div
+                            class="o-backups"
+                            id="automatic-backups"
+                            data-s
+                            data-k="automatic backups weekly restore recover download history"
+                        >
+                            <h4>Automatic backups</h4>
+                            <p>
+                                PaperMemory keeps a copy of your Memory once a week, and
+                                one before each update that changes how papers are
+                                stored. Only the last 6 weekly copies (about 5 weeks
+                                back) and the last 5 update copies are kept, older ones
+                                are deleted. A weekly copy is only made when you open
+                                PaperMemory, so a week you don’t use it has none. These
+                                copies stay in this browser only: uninstalling
+                                PaperMemory or clearing the browser’s data deletes them.
+                                For a backup that lasts, export your Memory below.
+                            </p>
+                            <ul class="o-backup-list" id="backups-list"></ul>
+                            <p class="o-muted" id="backups-empty" hidden>
+                                No automatic backup yet: the first one is made the next
+                                time you open PaperMemory.
+                            </p>
+                            <p class="o-muted" id="backups-hint" hidden>
+                                To go back to one, download it, then use Replace your
+                                Memory from a backup below.
+                            </p>
                         </div>
                         <div
                             class="o-danger"
@@ -1018,6 +1220,177 @@
                             <button type="button" class="pm-btn" id="save-pat">
                                 Save
                             </button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ================= AGENT ACCESS ================= -->
+                <!-- agentAccessUI.js: the background writes agentClients; client names are
+                     only ever shown as text -->
+                <section
+                    class="o-section o-agent"
+                    id="agent-access"
+                    aria-labelledby="agent-access-title"
+                >
+                    <h2 class="o-section-title" id="agent-access-title">
+                        Agent access
+                    </h2>
+                    <div
+                        class="o-card o-agent-pairing"
+                        id="agent-pairing-requests"
+                        data-s
+                        data-k="agents ai mcp pairing requests waiting allow deny"
+                        hidden
+                    >
+                        <div class="o-card-head">
+                            <div>
+                                <h3>Pairing requests</h3>
+                                <p>
+                                    Agents waiting for your OK. Only allow an agent you
+                                    are using right now.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="agent-pairing-list"></div>
+                        <!-- announced by the top card's (role="status") -->
+                        <p class="o-status agent-pairing-outcome"></p>
+                    </div>
+                    <div class="o-card">
+                        <div class="o-card-head">
+                            <div>
+                                <h3>Local AI agents</h3>
+                                <p>
+                                    Lets AI agents running on this computer, such as
+                                    Claude Code, Codex, Cursor, OpenCode or Oh-My-Pi,
+                                    search your Memory and add papers to it. Papers an
+                                    agent adds get the <code>review</code> tag.
+                                </p>
+                            </div>
+                        </div>
+                        <div
+                            class="pm-row o-row"
+                            data-s
+                            data-k="agents ai mcp install npx papermemory-mcp tools"
+                        >
+                            <div class="pm-row-text">
+                                <div class="pm-row-label">Agent tools</div>
+                                <div class="pm-row-help">
+                                    Install them once with
+                                    <code>npx -y papermemory-mcp install</code>, then
+                                    turn Agent access on. The first time an agent asks
+                                    for access, it waits here for you to allow or deny
+                                    it.
+                                </div>
+                            </div>
+                        </div>
+                        <label
+                            class="pm-row o-row"
+                            data-s
+                            data-k="agents ai mcp claude codex cursor opencode oh-my-pi omp local enable"
+                        >
+                            <span class="pm-row-text">
+                                <span class="pm-row-label">Enable Agent access</span>
+                                <span class="pm-row-help"
+                                    >The agents you allow can read your whole Memory and
+                                    may send what they read to their AI provider.
+                                    Turning it off disconnects every agent, and keeps
+                                    them paired.</span
+                                >
+                            </span>
+                            <input
+                                type="checkbox"
+                                class="pm-toggle"
+                                id="agent-access-toggle"
+                            />
+                        </label>
+                        <div
+                            class="pm-row o-row o-agent-status"
+                            id="agent-access-status"
+                            hidden
+                        >
+                            <span class="pm-dot" id="agent-status-dot"></span>
+                            <div class="pm-row-text">
+                                <div
+                                    class="agent-status"
+                                    id="agent-status-connected"
+                                    hidden
+                                >
+                                    <div class="pm-row-label">Connected</div>
+                                    <div
+                                        class="pm-row-help"
+                                        id="agent-update-available"
+                                        hidden
+                                    >
+                                        Update available: run
+                                        <code
+                                            >npx -y papermemory-mcp@latest install</code
+                                        >, then restart your agent sessions.
+                                    </div>
+                                </div>
+                                <div
+                                    class="agent-status"
+                                    id="agent-status-not-installed"
+                                    hidden
+                                >
+                                    <div class="pm-row-label">
+                                        PaperMemory agent tools not installed
+                                    </div>
+                                    <div class="pm-row-help">
+                                        Run <code>npx -y papermemory-mcp install</code>
+                                    </div>
+                                </div>
+                                <div
+                                    class="agent-status"
+                                    id="agent-status-outdated"
+                                    hidden
+                                >
+                                    <div class="pm-row-label">
+                                        PaperMemory agent tools outdated
+                                    </div>
+                                    <div class="pm-row-help">
+                                        Run
+                                        <code
+                                            >npx -y papermemory-mcp@latest install</code
+                                        >
+                                    </div>
+                                </div>
+                                <div
+                                    class="agent-status"
+                                    id="agent-status-outdated-extension"
+                                    hidden
+                                >
+                                    <div class="pm-row-label">
+                                        PaperMemory is older than the agent tools
+                                    </div>
+                                    <div class="pm-row-help">Update the extension.</div>
+                                </div>
+                                <div
+                                    class="agent-status"
+                                    id="agent-status-refused"
+                                    hidden
+                                >
+                                    <div class="pm-row-label">Permission refused</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div
+                        class="o-card"
+                        data-s
+                        data-k="agents ai mcp paired clients revoke pairing"
+                    >
+                        <div class="o-card-head">
+                            <div>
+                                <h3>Paired clients</h3>
+                                <p>
+                                    The agents you allowed. A revoked agent must ask for
+                                    your OK again before it can use your Memory.
+                                </p>
+                            </div>
+                        </div>
+                        <div id="agent-clients-list"></div>
+                        <div class="o-card-body" id="agent-clients-empty" hidden>
+                            <p class="o-muted">No paired clients yet.</p>
                         </div>
                     </div>
                 </section>

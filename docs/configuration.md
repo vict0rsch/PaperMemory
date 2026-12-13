@@ -15,12 +15,12 @@ Press ++"?"++ in the popup to see every key. The same list is on the options pag
 
 These shortcuts are set by your browser. The browser assigns the default keys only if no other extension already uses them.
 
-| Action | Default keys |
-| --- | --- |
-| Open the popup | ++ctrl+shift+"E"++ (++cmd+shift+"E"++ on macOS, ++ctrl+shift+"M"++ on Linux) |
-| Parse this page | ++ctrl+shift+"P"++ |
-| Download the PDF | ++ctrl+shift+"S"++ |
-| Default action | ++alt+shift+"E"++ |
+| Action           | Default keys                                                                 |
+| ---------------- | ---------------------------------------------------------------------------- |
+| Open the popup   | ++ctrl+shift+"E"++ (++cmd+shift+"E"++ on macOS, ++ctrl+shift+"M"++ in Firefox on Linux) |
+| Parse this page  | ++ctrl+shift+"P"++                                                           |
+| Download the PDF | ++ctrl+shift+"S"++                                                           |
+| Default action   | ++alt+shift+"E"++                                                            |
 
 On macOS, ++ctrl++ in the other shortcuts is ++cmd++ too.
 
@@ -41,42 +41,42 @@ The _Open browser shortcuts_ button on the options page and on the welcome tab t
 
 Keys do nothing while you type in a field.
 
-| Key | Action |
-| --- | --- |
-| ++a++ | Open the Memory (press again to close it) |
-| ++p++ | Open popup Settings (press again to close them) |
-| ++"?"++ | Show the shortcut sheet (press again to close it) |
-| ++tab++ / ++shift+tab++ | Next / previous paper |
-| ++"/"++ | Search the Memory |
+| Key                     | Action                                            |
+| ----------------------- | ------------------------------------------------- |
+| ++a++                   | Open the Memory (press again to close it)         |
+| ++p++                   | Open popup Settings (press again to close them)   |
+| ++"?"++                 | Show the shortcut sheet (press again to close it) |
+| ++tab++ / ++shift+tab++ | Next / previous paper                             |
+| ++"/"++                 | Search the Memory                                 |
 
 **On a paper** (the Paper tab, or the focused row in the Memory):
 
-| Key | Action |
-| --- | --- |
-| ++"o"++ | Open the paper |
-| ++"c"++ | Copy the URL |
-| ++"h"++ | Copy a rich link (the title as a clickable link) |
-| ++"m"++ | Copy a Markdown link |
-| ++"b"++ | Copy the BibTeX |
-| ++"t"++ | Copy the title |
-| ++"e"++ | Edit tags, code link and note |
-| ++ctrl+enter++ (++cmd+enter++ on macOS) | Done editing (changes are saved as you type) |
-| ++backspace++ | Delete the paper (asks first) |
-| ++enter++ | Default action (see [General](#general)) |
-| ++"d"++ | Show info |
-| ++"+"++ | Show all authors |
-| ++"5"++ / ++"x"++ | Open on ar5iv / alphaXiv |
-| ++"f"++ / ++"s"++ | Open on Hugging Face / SciRate |
+| Key                                     | Action                                           |
+| --------------------------------------- | ------------------------------------------------ |
+| ++"o"++                                 | Open the paper                                   |
+| ++"c"++                                 | Copy the URL                                     |
+| ++"h"++                                 | Copy a rich link (the title as a clickable link) |
+| ++"m"++                                 | Copy a Markdown link                             |
+| ++"b"++                                 | Copy the BibTeX                                  |
+| ++"t"++                                 | Copy the title                                   |
+| ++"e"++                                 | Edit tags, code link and note                    |
+| ++ctrl+enter++ (++cmd+enter++ on macOS) | Done editing (changes are saved as you type)     |
+| ++backspace++                           | Delete the paper (asks first)                    |
+| ++enter++                               | Default action (see [General](#general))         |
+| ++"d"++                                 | Show info                                        |
+| ++"+"++                                 | Show all authors                                 |
+| ++"5"++ / ++"x"++                       | Open on ar5iv / alphaXiv                         |
+| ++"f"++ / ++"s"++                       | Open on Hugging Face / SciRate                   |
 
 The last two lines work on arXiv papers, when those links are turned on.
 
 **In the search field:**
 
-| Keys | Action |
-| --- | --- |
-| `t:gan` then ++tab++ | Add a tag filter |
-| `c:github` then ++tab++ | Add a code link filter |
-| `y:>2020` then ++tab++ | Add a year filter |
+| Keys                        | Action                 |
+| --------------------------- | ---------------------- |
+| `t:gan` then ++tab++        | Add a tag filter       |
+| `c:github` then ++tab++     | Add a code link filter |
+| `y:>2020` then ++tab++      | Add a year filter      |
 | ++backspace++ (empty field) | Remove the last filter |
 
 ### In the full-page Memory
@@ -161,20 +161,27 @@ On the options page this group is named _Capture & sources_.
 
 Code links are added by hand on a paper, in its Code field. See [Code links](features.md#code-links).
 
-### Tags & matching
+### Tags
 
 - **Auto-tagging**: rules that tag new papers whose title or authors match a pattern (a regular expression, case-insensitive). Leave a field empty to match everything.
 - **Tags**: rename a tag, merge tags that mean the same thing, or delete one. Changes apply to every paper with that tag. Filter the list, and sort it by use or A to Z.
-- **Find published versions of preprints**: _Check preprints_ looks up the preprints in your Memory on DBLP, CrossRef, Semantic Scholar and OpenAlex, and asks before changing anything. See [Preprint matching](features.md#preprint-matching).
+
+### Preprint matching
+
+- **Find published versions of preprints**: opens the full-page Memory's _Unpublished_ list, where _Find published versions_ looks the papers up on DBLP, CrossRef, Semantic Scholar and OpenAlex, and asks before changing anything. See [Preprint matching](features.md#preprint-matching).
+- **Semantic Scholar API key**: optional. Semantic Scholar limits how many requests everyone without a key can make at once, so lookups there sometimes fail. With your own free key ([request one](https://www.semanticscholar.org/product/api#api-key-form)), only your own requests count. PaperMemory checks the key when you save it, and stops using it if Semantic Scholar rejects it later. The key stays in this browser and is only sent to Semantic Scholar.
+- **OpenAlex API key**: optional. Without a key, OpenAlex allows about 100 lookups a day, so lookups there often fail. Your own free key ([request one](https://openalex.org/settings/api)) allows ten times more. PaperMemory checks the key when you save it, and stops using it if OpenAlex rejects it later. The key stays in this browser and is only sent to OpenAlex.
+- **Contact email for Crossref**: optional. Crossref answers faster when requests carry a contact email, and limits requests per email. Without yours, PaperMemory sends its maintainer's, shared by every user. The email stays in this browser and is only sent to Crossref.
 - **Match a .bib file instead**: opens [BibMatcher](getting-started.md#bibmatcher).
 
-### Import & export
+### Data management
 
 ![Import and export](assets/options-data.png){ align=right .advanced-screenshot }
 
 - **Export everything**: _Memory_ (the full backup, `.json`), _BibTeX_ (`.bib`) or _BibTeX as JSON_.
 - **Export by tag**: the papers that have any (or all) of the chosen tags, as `.bib`, `.json` or `.json` (URLs only).
-- **Import papers from URLs**: a `.json` list of paper URLs, optionally with tags and a code link. Papers are fetched one at a time. The expected format is shown on the page.
+- **Import papers from URLs**: a `.json` list of paper URLs or DOIs (read from the publisher's page they lead to), optionally with tags and a code link. Papers are fetched one at a time. The expected format is shown on the page.
+- **Automatic backups**: the copies PaperMemory makes of your Memory every week, and before each update that changes how papers are stored, with a _Download_ button for each. They stay in this browser.
 - **Replace your Memory from a backup**: overwrites all your papers with a `.json` backup. A copy of the current Memory is downloaded first.
 
 See [BibTeX export](features.md#bibtex-export).
@@ -195,6 +202,10 @@ Sync is in beta. It keeps one private GitHub Gist up to date so you can use Pape
 See [Gist sync](features.md#gist-sync).
 
 <p style="clear: both;" />
+
+### Agent access
+
+Off by default. Lets AI agents running on your computer, such as Claude Code or Codex, search your Memory and add papers to it. Turn it on once the agent tools are installed; the agents you allow are listed under **Paired clients**, each with a _Revoke_ button. See [Agent access](agents.md).
 
 ### Keyboard
 

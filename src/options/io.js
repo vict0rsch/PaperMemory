@@ -1,4 +1,4 @@
-// Options page, "Import & export": full exports (same formats and file names as before),
+// Options page, "Data management": full exports (same formats and file names as before),
 // export by tag, import from a list of URLs, and the danger zone (replace the Memory from a
 // backup: a copy of the current Memory is downloaded first, then the user confirms).
 import { state } from "@pmu/config.js";
@@ -8,6 +8,7 @@ import {
     validatePaper,
     prepareOverwriteData,
     getManifestDataVersion,
+    forgetStaleUrls,
 } from "@pmu/data.js";
 import { bibtexToString } from "@pmu/bibtexParser.js";
 import {
@@ -21,7 +22,9 @@ import {
     cleanPapers,
 } from "@pmu/functions.js";
 import { tryPreprintMatch } from "@pmu/preprintMatching.js";
+import { NOT_DUPLICATES, isIdPair } from "@pmu/duplicates.js";
 import { makePaper, isPaper } from "@pmu/paper.js";
+import { urlToDoi, resolveDoi } from "@pmu/urls.js";
 import { shouldSync, pushToRemote } from "@pmu/sync.js";
 import { createTagField } from "@pm/popup/js/tagfield.js";
 import { askDialog } from "@pm/options/dialog.js";
@@ -56,6 +59,143 @@ export const downloadMemory = async () => {
     const name = `PaperMemory-data-${stamp()}.json`;
     downloadTextFile(JSON.stringify(papers), name, "text/json");
     return name;
+};
+
+/**
+ * Saves the whole Memory to a file in the downloads (the file a restore reads), through the
+ * downloads API, and answers once the browser says the file is complete. Only where that API
+ * is (`chrome.downloads`: the `downloads` permission, an extension page); elsewhere
+ * downloadMemory, which cannot know.
+ * @returns {Promise<string>} The file name; rejects when the download does not start, is
+ *   interrupted or cancelled (e.g. its save dialog)
+ */
+export const saveMemory = async () => {
+    const papers = (await getStorage("papers")) ?? {};
+    // a file name every browser takes (a locale's date can hold any character)
+    const name = `PaperMemory-data-${new Date().toJSON().slice(0, 19).replaceAll(":", ".")}.json`;
+    const url = URL.createObjectURL(
+        new Blob([JSON.stringify(papers)], { type: "application/json" }),
+    );
+    const { downloads } = chrome;
+    try {
+        await new Promise((resolve, reject) => {
+            let id = null;
+            const end = (state, error) => {
+                if (state !== "complete" && state !== "interrupted") return;
+                downloads.onChanged.removeListener(changed);
+                state === "complete"
+                    ? resolve()
+                    : reject(new Error(`The download was interrupted (${error})`));
+            };
+            const changed = (delta) =>
+                delta.id === id && end(delta.state?.current, delta.error?.current);
+            downloads.onChanged.addListener(changed);
+            downloads.download({ url, filename: name }, (downloadId) => {
+                const error = chrome.runtime.lastError;
+                if (error || downloadId === undefined) {
+                    downloads.onChanged.removeListener(changed);
+                    return reject(new Error(error?.message ?? "No download"));
+                }
+                id = downloadId;
+                // over before its id was known
+                downloads.search({ id }, ([item] = []) =>
+                    end(item?.state, item?.error),
+                );
+            });
+        });
+        return name;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+};
+
+// ---------------------------
+// -----  Automatic backups -----
+// ---------------------------
+
+const countPapers = (papers) =>
+    Object.keys(papers).filter((k) => !k.startsWith("__")).length;
+
+const isMemory = (papers) =>
+    papers !== null && typeof papers === "object" && !Array.isArray(papers);
+
+/** "2026-11-20" in local time, for file names */
+const isoDay = (date) =>
+    [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+        .map((n, i) => String(n).padStart(i ? 2 : 4, "0"))
+        .join("-");
+
+/**
+ * The automatic backups: weekly (newest first) then before an update (newest format first)
+ * An entry that is not an object (damaged data) is left out. A backup is read again from
+ * storage when downloaded: `store` and `key` say where.
+ * @returns {Promise<{kind: string, when: string, name: string, count: number, store: string, key: string}[]>}
+ */
+const listBackups = async () => {
+    const weekly = (await getStorage("weeklyBackups")) ?? {};
+    const update = (await getStorage("papersBackup")) ?? {};
+    return [
+        ...Object.keys(weekly)
+            .map((key) => ({ key, date: new Date(key) }))
+            .filter(({ key, date }) => !isNaN(date) && isMemory(weekly[key]))
+            .sort((a, b) => b.date - a.date)
+            .map(({ key, date }) => ({
+                kind: "Weekly",
+                when: date.toLocaleDateString(),
+                name: `PaperMemory-weekly-backup-${isoDay(date)}.json`,
+                count: countPapers(weekly[key]),
+                store: "weeklyBackups",
+                key,
+            })),
+        ...Object.keys(update)
+            .filter((version) => isMemory(update[version]))
+            .sort((a, b) => b - a)
+            .map((version) => ({
+                kind: "Before update",
+                when: `format ${version}`,
+                name: `PaperMemory-before-update-backup-format-${version}.json`,
+                count: countPapers(update[version]),
+                store: "papersBackup",
+                key: version,
+            })),
+    ];
+};
+
+/** Lists the automatic backups, each with a Download (the file a restore reads) */
+const showBackups = async () => {
+    const backups = await listBackups();
+    const list = $("backups-list");
+    list.textContent = "";
+    for (const { kind, when, name, count, store, key } of backups) {
+        const li = document.createElement("li");
+        for (const [cls, text] of [
+            ["o-backup-kind", kind],
+            ["o-backup-when", when],
+            ["o-backup-count", plural(count, "paper")],
+        ]) {
+            const span = document.createElement("span");
+            span.className = cls;
+            span.textContent = text;
+            li.append(span);
+        }
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "pm-btn pm-btn-sm";
+        button.textContent = "Download";
+        button.setAttribute(
+            "aria-label",
+            `Download the ${kind.toLowerCase()} backup, ${when}`,
+        );
+        button.addEventListener("click", async () => {
+            const papers = (await getStorage(store))?.[key];
+            if (isMemory(papers))
+                downloadTextFile(JSON.stringify(papers), name, "text/json");
+        });
+        li.append(button);
+        list.append(li);
+    }
+    $("backups-empty").hidden = backups.length > 0;
+    $("backups-hint").hidden = backups.length === 0;
 };
 
 const downloadBibtexJson = async () => {
@@ -140,13 +280,17 @@ const isValidHttpUrl = (string) => {
     }
 };
 
+/** A paper's http(s) URL, or its DOI (urlToDoi) */
+const isPaperUrl = (string) => isValidHttpUrl(string) || Boolean(urlToDoi(string));
+
 /** @returns {string} An error message, or "" when the entry is valid */
 const importEntryError = (p, i) => {
     if (typeof p === "string")
-        return isValidHttpUrl(p) ? "" : `Entry ${i + 1}: ${p} is not a valid URL.`;
+        return isPaperUrl(p) ? "" : `Entry ${i + 1}: ${p} is not a valid URL or DOI.`;
     if (!p || typeof p.url !== "string")
         return `Entry ${i + 1} needs a "url" text field.`;
-    if (!isValidHttpUrl(p.url)) return `Entry ${i + 1}: ${p.url} is not a valid URL.`;
+    if (!isPaperUrl(p.url))
+        return `Entry ${i + 1}: ${p.url} is not a valid URL or DOI.`;
     if (p.codeLink && !isValidHttpUrl(p.codeLink))
         return `Entry ${i + 1}: ${p.codeLink} is not a valid URL.`;
     return "";
@@ -161,9 +305,11 @@ const storeImportedPaper = async (paper) => {
     return exists;
 };
 
-const parsePaper = async (url, is) => {
+/** `doi`: the DOI `url` was resolved from, the paper's DOI when its page gives none */
+const parsePaper = async (url, is, doi) => {
     let match;
     let paper = await makePaper(is, url);
+    if (paper && doi && !paper.doi) paper.doi = doi;
     if (paper) match = await tryPreprintMatch(paper);
     if (match) {
         for (const k in match) {
@@ -207,12 +353,27 @@ const importFromFile = async (file) => {
         bar.style.width = `${((i + 1) / entries.length) * 100}%`;
         status.textContent = `Fetching paper ${i + 1} of ${entries.length}: ${url}`;
         try {
-            const is = await isPaper(url);
-            if (!Object.values(is).some((x) => x)) {
-                line(`${url} is not from a supported source.`, false);
+            // a DOI: the page it is registered to, imported as if it were the entry
+            const doi = urlToDoi(url);
+            const pageUrl = doi ? await resolveDoi(doi) : url;
+            if (!pageUrl) {
+                line(`${url}: the DOI could not be resolved.`, false);
                 continue;
             }
-            const paper = await parsePaper(url, is);
+            const is = await isPaper(pageUrl);
+            if (!Object.values(is).some((x) => x)) {
+                line(
+                    `${doi ? `${url} (${pageUrl})` : url} is not from a supported source.`,
+                    false,
+                );
+                continue;
+            }
+            const paper = await parsePaper(pageUrl, is, doi);
+            // its Source could not parse the page (e.g. the site refused): nothing to add
+            if (!paper) {
+                line(`${url} could not be read.`, false);
+                continue;
+            }
             if (p.codeLink) paper.codeLink = p.codeLink;
             if (Array.isArray(p.tags) && p.tags.length > 0)
                 paper.tags = p.tags.filter(
@@ -305,6 +466,12 @@ export const checkBackupStructure = (data) => {
             else if (v > getManifestDataVersion())
                 problems.push(
                     "This backup comes from a newer version of PaperMemory: update the extension first.",
+                );
+        } else if (key === NOT_DUPLICATES) {
+            const pairs = data[NOT_DUPLICATES];
+            if (!Array.isArray(pairs) || !pairs.every(isIdPair))
+                problems.push(
+                    `${NOT_DUPLICATES} must be a list of pairs of paper ids.`,
                 );
         } else if (key !== "__syncId") problems.push(`Unknown entry “${key}”.`);
     }
@@ -458,6 +625,7 @@ const restoreFromFile = async (file) => {
         });
         if (!answer.ok) return restoreMessage(`Not replaced: ${answer.error}`, true);
         if (!answer.result.conflict) {
+            await forgetStaleUrls(normalized);
             const recoveryKey = answer.result.recoveryKey ?? "memoryRecovery";
             const pushed = (await shouldSync()) ? " and pushed to your sync gist" : "";
             await pushToRemote();
@@ -546,6 +714,11 @@ export const setupIO = () => {
         const file = e.target.files?.[0];
         e.target.value = "";
         if (file) restoreFromFile(file);
+    });
+    showBackups();
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "local" && (changes.weeklyBackups || changes.papersBackup))
+            showBackups();
     });
     refreshIO();
 };

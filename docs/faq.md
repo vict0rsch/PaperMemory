@@ -28,11 +28,11 @@ See [Preprint matching](features.md#preprint-matching). Ideas and contributions 
 
 ### Where does PaperMemory store my data?
 
-In your browser's extension storage. There is no PaperMemory account and no PaperMemory server. To move your Memory to another browser or computer, export it and import it from the [options page](configuration.md#import-export), or turn on [Gist sync](features.md#gist-sync).
+In your browser's extension storage. There is no PaperMemory account and no PaperMemory server. To move your Memory to another browser or computer, export it and import it from the [options page](configuration.md#data-management), or turn on [Gist sync](features.md#gist-sync).
 
 ### How can I export all or some papers?
 
-On the options page, under [Import & export](configuration.md#import-export), you can export:
+On the options page, under [Data management](configuration.md#data-management), you can export:
 
 - your whole Memory as a `.json` backup,
 - your whole bibliography as a `.bib` file, or as JSON,
@@ -50,7 +50,7 @@ See [PaperMemoryStore](features.md#papermemorystore).
 
 ### How do I resolve duplicates?
 
-When you open a paper whose title (ignoring case and punctuation) matches one already in your Memory, PaperMemory updates that paper instead of adding a second one. If you still see two papers with the same title, please [open an issue](https://github.com/vict0rsch/PaperMemory/issues).
+When you open a paper whose title (ignoring case and punctuation) matches one already in your Memory, PaperMemory updates that paper instead of adding a second one. Papers saved twice anyway (the same title, DOI or arXiv id) are listed under _Possible duplicates_ in the full-page Memory, where you can merge them: see [Possible duplicates](features.md#possible-duplicates).
 
 ### Can I see my Memory in a full tab?
 
@@ -62,25 +62,10 @@ Yes. On the options page, under [Capture](configuration.md#capture), turn off th
 
 ### Are there data backups?
 
-PaperMemory keeps a copy of your Memory every week, in your browser, and keeps up to six. To restore one:
+PaperMemory keeps a copy of your Memory every week, in your browser, and keeps up to six. It also keeps a copy before each update that changes how papers are stored (the last five). To go back to one:
 
-1. Open the [options page](configuration.md#options-page).
-2. Open the JavaScript console (right-click the page, _Inspect_, then _Console_).
-3. List the available backups:
-
-    ```javascript
-    chrome.storage.local.get("weeklyBackups", ({ weeklyBackups }) => {
-        window.backups = weeklyBackups;
-        console.log(Object.keys(weeklyBackups)); // backup dates
-    });
-    ```
-
-4. Copy the one you want to the clipboard:
-
-    ```javascript
-    copy(JSON.stringify(backups["<a date from the list above>"]));
-    ```
-
-5. Paste it into a new `.json` file, then use _Replace your Memory from a backup_ under [Import & export](configuration.md#import-export). A copy of your current Memory is downloaded first.
+1. Open the [options page](configuration.md#options-page), under [Data management](configuration.md#data-management).
+2. In _Automatic backups_, click _Download_ next to the copy you want.
+3. Use _Replace your Memory from a backup_ and choose the file you downloaded. A copy of your current Memory is downloaded first.
 
 If you uninstall PaperMemory, your Memory is deleted with it. Export it first from the options page.

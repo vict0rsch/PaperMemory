@@ -1,4 +1,4 @@
-import { BasePaperSource } from "./base.js";
+import { BasePaperSource, sourceError } from "./base.js";
 import { miniHash, noParamUrl, isPdfUrl } from "@pmu/functions.js";
 import { bibtexToString } from "@pmu/bibtexParser.js";
 
@@ -58,7 +58,7 @@ export class AcmSource extends BasePaperSource {
                 throw new Error("Insufficient data from ACM citation");
             }
         } else {
-            throw new Error("Failed to fetch ACM citation", response);
+            throw sourceError(response.status);
         }
 
         if (venue.match(/'\d+/g)) {

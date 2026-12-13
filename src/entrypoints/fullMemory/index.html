@@ -4,6 +4,8 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>PaperMemory Memory</title>
+        <link rel="icon" type="image/png" sizes="16x16" href="/icons/icon-16.png" />
+        <link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-32.png" />
         <link rel="stylesheet" type="text/css" href="/tokens.css" wxt-ignore />
         <link rel="stylesheet" type="text/css" href="/components.css" wxt-ignore />
         <link rel="stylesheet" type="text/css" href="/popup.css" wxt-ignore />
@@ -33,6 +35,25 @@
                     <a href="#" id="m-favs"
                         ><i data-i="star" class="m-fav"></i><span>Favourites</span
                         ><span class="pm-count" id="m-fav-count"></span
+                    ></a>
+                    <!-- no publication venue yet (preprintMatching.js isUnpublished) -->
+                    <a href="#" id="m-unpublished"
+                        ><i data-i="book"></i><span>Unpublished</span
+                        ><span class="pm-count" id="m-unpublished-count"></span
+                    ></a>
+                    <!-- shown while two records may be one paper (duplicates.js) -->
+                    <a href="#" id="m-duplicates" hidden
+                        ><i data-i="copy"></i><span>Possible duplicates</span
+                        ><span class="pm-count" id="m-duplicates-count"></span
+                    ></a>
+                    <!-- shown once an agent added a paper (fullMemory.js renderSidebar) -->
+                    <a href="#" id="m-agents" hidden
+                        ><i data-i="bot"></i><span>Added by an agent</span
+                        ><span class="pm-count" id="m-agent-count"></span
+                    ></a>
+                    <a href="#" id="m-unreviewed" class="m-subnav" hidden
+                        ><span>Not reviewed yet</span
+                        ><span class="pm-count" id="m-unreviewed-count"></span
                     ></a>
                 </nav>
 
@@ -156,6 +177,78 @@
                     <div class="pm-sugg pm-tagpanel" id="memory-tag-panel" hidden></div>
                 </div>
 
+                <!-- 900px and wider, with the Possible duplicates filter: the pairs of records
+                     that may be one paper, Merge or Not duplicates each, Merge all
+                     (fullMemory.js) -->
+                <div class="o-card m-pubrun m-dups" id="m-dups" hidden>
+                    <div class="m-pubrun-line">
+                        <b id="m-dups-title"></b>
+                        <!-- more pairs than are drawn (fullMemory.js MAX_PAIRS) -->
+                        <span class="m-pubrun-status" id="m-dups-shown" hidden></span>
+                        <span class="pm-spacer"></span>
+                        <button
+                            type="button"
+                            class="pm-btn pm-btn-sm"
+                            id="m-dups-merge-all"
+                        >
+                            Merge all
+                        </button>
+                    </div>
+                    <div class="m-pubrun-list" id="m-dups-list"></div>
+                </div>
+
+                <!-- 900px and wider, with the Unpublished filter: Find published versions of
+                     the papers listed (or those selected); a run's progress and proposals
+                     stay until closed (fullMemory.js) -->
+                <div class="o-card m-pubrun" id="m-pubrun" hidden>
+                    <div class="m-pubrun-line" id="m-pubrun-head">
+                        <b id="m-pubrun-title"></b>
+                        <span class="pm-spacer"></span>
+                        <button
+                            type="button"
+                            class="pm-btn pm-btn-primary pm-btn-sm"
+                            id="m-pubrun-start"
+                        >
+                            <i data-i="search"></i><span>Find published versions</span>
+                        </button>
+                    </div>
+                    <div id="m-pubrun-run" hidden>
+                        <div class="m-pubrun-line">
+                            <span
+                                class="m-pubrun-status"
+                                id="m-pubrun-status"
+                                role="status"
+                            ></span>
+                            <span class="pm-spacer"></span>
+                            <button
+                                type="button"
+                                class="pm-btn pm-btn-ghost pm-btn-sm"
+                                id="m-pubrun-stop"
+                            >
+                                Stop
+                            </button>
+                            <button
+                                type="button"
+                                class="pm-btn pm-btn-primary pm-btn-sm"
+                                id="m-pubrun-accept-all"
+                            >
+                                Accept all
+                            </button>
+                            <button
+                                type="button"
+                                class="pm-iconbtn m-pubrun-x"
+                                id="m-pubrun-close"
+                                aria-label="Close"
+                                data-tip="Close"
+                            >
+                                <i data-i="x" class="pm-i-sm"></i>
+                            </button>
+                        </div>
+                        <div class="m-pubrun-status" id="m-pubrun-why" hidden></div>
+                        <div class="m-pubrun-list" id="m-pubrun-list"></div>
+                    </div>
+                </div>
+
                 <!-- 900px and wider: the sortable table -->
                 <div class="o-card m-tablecard" id="m-tablecard">
                     <table class="m-table" aria-label="Your Memory">
@@ -236,9 +329,26 @@
                         <button
                             type="button"
                             class="pm-btn pm-btn-ghost pm-btn-sm"
+                            data-bulk="untag"
+                        >
+                            <i data-i="tag"></i>Remove tags…
+                        </button>
+                        <button
+                            type="button"
+                            class="pm-btn pm-btn-ghost pm-btn-sm"
                             data-bulk="fav"
                         >
                             <i data-i="star"></i>Favourite
+                        </button>
+                        <!-- only while a selected paper waits for review (renderSelection) -->
+                        <button
+                            type="button"
+                            class="pm-btn pm-btn-ghost pm-btn-sm"
+                            id="m-bulk-review"
+                            data-bulk="review"
+                            hidden
+                        >
+                            <i data-i="check"></i>Mark reviewed
                         </button>
                         <button
                             type="button"

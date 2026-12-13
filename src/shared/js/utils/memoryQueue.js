@@ -23,6 +23,13 @@ import { log, warn, logError } from "@pmu/functions.js";
 // data.js / paper.js is only used at run time
 import { migrateData, backupData, refreshPapersState } from "@pmu/data.js";
 import { mergePapers } from "@pmu/paper.js";
+import { isPreprintRecord } from "@pmu/preprintMatching.js";
+import {
+    NOT_DUPLICATES,
+    isIdPair,
+    notDuplicatePairs,
+    prunedNotDuplicates,
+} from "@pmu/duplicates.js";
 
 let inBackground = false; // set by serveMemoryOps() in the background
 let queue = Promise.resolve();
@@ -117,13 +124,60 @@ const visit = (paper) => {
     return paper;
 };
 
+// keys a patch must not set: `__proto__` would give the paper an inherited Provenance
+const UNSAFE_KEYS = ["__proto__", "constructor", "prototype"];
+
 /** Sets `fields` on `paper`; keys in `ifEmpty` only when the paper has no value for them */
 const setFields = (paper, fields = {}, ifEmpty = []) => {
     for (const [key, value] of Object.entries(fields)) {
+        if (UNSAFE_KEYS.includes(key)) continue;
         if (ifEmpty.includes(key) && paper[key]) continue;
         paper[key] = value;
     }
     return paper;
+};
+
+/**
+ * An agent's add (Agent access, agentIngest.js): its tags and Project membership, and its
+ * Provenance only on a paper this operation creates, never on one already stored
+ */
+const addAgentFields = (paper, { tags, projectHash, provenance }, created) => {
+    paper.tags = [...new Set([...(paper.tags ?? []), ...tags])];
+    if (projectHash && !paper.projectHashes?.includes(projectHash))
+        paper.projectHashes = [...(paper.projectHashes ?? []), projectHash];
+    if (created && !paper.provenance) paper.provenance = provenance;
+    return paper;
+};
+
+/**
+ * The user edited the paper (a page's patch, tags added or removed, a merge that is their
+ * edit) or marked it reviewed (`release`): it is theirs now, no agent's Own addition, which
+ * its agent could delete (it can still flag it). Its Provenance stays as a record of who
+ * added it, when and why, released: without the client id and session hash that made it an
+ * Own addition, with the time it was first released. It keeps the Project's hash: the paper
+ * stays a Project addition, which only a client the user lets may delete (agentAccess.js).
+ * Not for a visit, nor for the pipeline's merges and publication fields (`enrichment`), nor
+ * for an agent's own writes.
+ */
+const releaseProvenance = (paper) => {
+    if (paper.provenance && !paper.provenance.releasedAt) {
+        const { clientName, addedAt, reason, projectLabel, projectHash } =
+            paper.provenance;
+        paper.provenance = { clientName, addedAt, reason };
+        if (projectLabel) paper.provenance.projectLabel = projectLabel;
+        if (projectHash) paper.provenance.projectHash = projectHash;
+        paper.provenance.releasedAt = new Date().toJSON();
+    }
+    return paper;
+};
+
+/**
+ * A page's fields or paper, without `provenance`: only an agent's add writes one
+ * (addAgentFields), so no page can make a paper an agent's or undo a release
+ */
+const withoutProvenance = (fields) => {
+    const { provenance, ...rest } = fields ?? {};
+    return rest;
 };
 
 const isPaperId = (id) => typeof id === "string" && id && !id.startsWith("__");
@@ -132,17 +186,24 @@ const latest = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
 
 /**
  * Two stored records of one paper (a preprint and its published version): the published
- * record's metadata, and the user's data of both: tags (union); notes combined (the
- * published one's, a blank line, the other's; once if identical); the published code
- * link, the other's added to the note as "Code (preprint): <url>" when different;
- * favourite if either; visits summed; first added; last opened.
+ * record's metadata, and the user's data of both: tags (union, but the Deletion flag of the
+ * record merged away: the `to-delete` tag of agentOps.js flagForDeletion, its reason staying
+ * in the note); notes combined (the published one's, a blank line, the other's; once if
+ * identical); the published code link, the other's added to the note as "Code (preprint):
+ * <url>" when different; favourite if either; visits summed; first added; last opened;
+ * Project memberships (union). Its Provenance released, even by the pipeline's merge, and
+ * without the Project's hash: one of the two records may be the user's own, so the record
+ * they make is neither an agent's Own addition nor a Project addition (an agent can still
+ * flag it).
  * @param {object} published The record that stays (its metadata wins)
  * @param {object} other The record merged into it
  * @returns {object}
  */
 export const reconcileRecords = (published, other) => {
     const out = { ...other, ...published };
-    out.tags = [...new Set([...(published.tags ?? []), ...(other.tags ?? [])])].sort();
+    out.tags = [...new Set([...(published.tags ?? []), ...(other.tags ?? [])])]
+        .filter((t) => t !== "to-delete" || (published.tags ?? []).includes(t))
+        .sort();
     const notes = [published.note, other.note]
         .map((n) => (typeof n === "string" ? n : ""))
         .filter((n) => n.trim());
@@ -165,7 +226,21 @@ export const reconcileRecords = (published, other) => {
     out.count = (Number(published.count) || 0) + (Number(other.count) || 0);
     out.addDate = earliest(published.addDate, other.addDate);
     out.lastOpenDate = latest(published.lastOpenDate, other.lastOpenDate);
-    return out;
+    const projectHashes = [
+        ...new Set([...(published.projectHashes ?? []), ...(other.projectHashes ?? [])]),
+    ];
+    if (projectHashes.length) out.projectHashes = projectHashes;
+    return releaseMergedProvenance(out);
+};
+
+/** Two records merged into one: any Provenance is released and loses `projectHash` */
+export const releaseMergedProvenance = (paper) => {
+    releaseProvenance(paper);
+    if (paper.provenance?.projectHash) {
+        const { projectHash, ...provenance } = paper.provenance;
+        paper.provenance = provenance;
+    }
+    return paper;
 };
 
 /**
@@ -194,16 +269,21 @@ const apply = async (memory, op, ctx) => {
                 );
                 return keep({ missing: true });
             }
-            setFields(papers[op.id], op.fields, op.ifEmpty);
+            setFields(papers[op.id], withoutProvenance(op.fields), op.ifEmpty);
+            // the user's edit, unless the pipeline's own publication fields (paper.js)
+            if (!op.enrichment) releaseProvenance(papers[op.id]);
             return done({ paper: papers[op.id] });
         }
         case "visit": {
             if (!isPaperId(op.id) || !papers[op.id]) return keep({ missing: true });
-            setFields(visit(papers[op.id]), op.fill, Object.keys(op.fill ?? {}));
+            const fill = withoutProvenance(op.fill);
+            setFields(visit(papers[op.id]), fill, Object.keys(fill));
+            if (op.agent) addAgentFields(papers[op.id], op.agent, false);
+            // the user's visit is no review: an agent's paper keeps its Provenance
             return done({ paper: papers[op.id] });
         }
         case "create": {
-            const paper = op.paper;
+            const paper = withoutProvenance(op.paper);
             if (!isPaperId(paper?.id)) return keep({ invalid: true });
             if (papers[paper.id])
                 return keep({ exists: true, paper: papers[paper.id] });
@@ -214,8 +294,11 @@ const apply = async (memory, op, ctx) => {
             // a parsed paper, merged into the stored one (stored user fields win, see
             // mergePapers) or created; fromId: a stored duplicate (a preprint) it replaces
             const target = op.id ?? op.paper.id;
+            // the target (a fuzzy match) deleted meanwhile: merged into the stored paper of
+            // the parsed id instead, never over it (op.overwrites were for the target)
+            const fallback = !papers[target] && !!papers[op.paper?.id];
             const source = op.fromId && op.fromId !== target ? papers[op.fromId] : null;
-            const destination = papers[target];
+            const destination = papers[fallback ? op.paper.id : target];
             // both stored: one record with the user's data of both (then merged below)
             const base =
                 source && destination
@@ -224,21 +307,33 @@ const apply = async (memory, op, ctx) => {
             let paper;
             if (!base) {
                 if (op.ifMissing === "skip") return keep({ missing: true });
-                paper = op.paper;
+                paper = withoutProvenance(op.paper);
+            } else if (op.agent) {
+                // an agent's add of a stored paper only attaches it (its tags and Project,
+                // below) and counts the visit: nothing of the parse is merged in
+                paper = op.visit ? visit(base) : base;
             } else {
-                const overwrites = [...(op.overwrites ?? ["lastOpenDate"])];
+                const overwrites = fallback
+                    ? ["lastOpenDate"]
+                    : [...(op.overwrites ?? ["lastOpenDate"])];
                 if (String(base.author).toLowerCase() === "anonymous")
                     overwrites.push(...(op.anonymousOverwrites ?? []));
                 paper = mergePapers({
-                    newPaper: op.paper,
+                    newPaper: withoutProvenance(op.paper),
                     oldPaper: base,
                     overwrites,
                     incrementCount: !!op.incrementCount,
                 });
                 if (op.visit) visit(paper);
+                // a page's merge that is the user's edit (e.g. the popup's form for a web
+                // page); not the pipeline's merge or promotion (`enrichment`), e.g. when the
+                // user visits a paper's published version
+                if (!op.enrichment) releaseProvenance(paper);
             }
             // e.g. a code repository found while parsing: only where there is none
-            setFields(paper, op.fill, Object.keys(op.fill ?? {}));
+            const fill = withoutProvenance(op.fill);
+            setFields(paper, fill, Object.keys(fill));
+            if (op.agent) addAgentFields(paper, op.agent, !base);
             if (source && op.fromId !== paper.id) delete papers[op.fromId];
             papers[paper.id] = paper;
             return done({ paper, created: !base });
@@ -248,6 +343,48 @@ const apply = async (memory, op, ctx) => {
             const paper = papers[op.id];
             delete papers[op.id];
             return done({ deleted: paper });
+        }
+        case "mergeRecords": {
+            // Merge (fullMemory's Possible duplicates): two stored records of one paper become
+            // the one kept, with the user's data of both (reconcileRecords) and the other's
+            // publication fields where the one kept has none; the other goes. Not a pair the
+            // user set aside meanwhile (another page)
+            const { keepId, otherId } = op;
+            const stored = (id) => isPaperId(id) && papers.hasOwnProperty(id);
+            if (keepId === otherId || !stored(keepId) || !stored(otherId))
+                return keep({ missing: true });
+            if (
+                notDuplicatePairs(papers).some(
+                    ([a, b]) => [a, b].includes(keepId) && [a, b].includes(otherId),
+                )
+            )
+                return keep({ notDuplicates: true });
+            const [kept, other] = [papers[keepId], papers[otherId]];
+            const merged = reconcileRecords(kept, other);
+            const empty = (value) => !String(value ?? "").trim();
+            for (const key of ["venue", "venueFull", "doi", "bibtex", "year"]) {
+                // a preprint server's DOI is not the paper's publication
+                if (key === "doi" && isPreprintRecord({ doi: other.doi })) continue;
+                if (empty(kept[key]) && !empty(other[key])) merged[key] = other[key];
+            }
+            papers[keepId] = merged;
+            delete papers[otherId];
+            return done({ paper: merged, deleted: other });
+        }
+        case "notDuplicates": {
+            // Not duplicates (fullMemory's Possible duplicates): the pair is not proposed
+            // again (duplicates.js); the pairs whose papers were merged or deleted since go
+            const ids = isIdPair(op.ids) ? [...op.ids].sort() : [];
+            if (
+                !ids.length ||
+                !ids.every((id) => isPaperId(id) && papers.hasOwnProperty(id))
+            )
+                return keep({ missing: true });
+            papers[NOT_DUPLICATES] = prunedNotDuplicates(papers, [
+                ...notDuplicatePairs(papers),
+                ids,
+            ]);
+            return done({ changed: true });
         }
         case "retag": {
             const mapping = new Map(op.mapping);
@@ -269,7 +406,36 @@ const apply = async (memory, op, ctx) => {
             if (tags.join("\n") === (paper.tags ?? []).join("\n"))
                 return keep({ paper });
             paper.tags = tags;
+            releaseProvenance(paper); // the user's edit
             return done({ paper });
+        }
+        case "removeTags": {
+            // tags removed from a paper's own (fullMemory's bulk "Remove tags"): read here,
+            // never from a page's copy
+            if (!isPaperId(op.id) || !papers[op.id]) return keep({ missing: true });
+            const paper = papers[op.id];
+            const tags = (paper.tags ?? []).filter((t) => !op.tags.includes(t));
+            if (tags.length === (paper.tags ?? []).length)
+                return keep({ paper, changed: false });
+            paper.tags = tags;
+            releaseProvenance(paper); // the user's edit
+            return done({ paper, changed: true });
+        }
+        case "release": {
+            // "Mark as reviewed" (fullMemory): the user's review of an agent's paper, no edit
+            if (!isPaperId(op.id) || !papers[op.id]) return keep({ missing: true });
+            const paper = papers[op.id];
+            if (!paper.provenance || paper.provenance.releasedAt)
+                return keep({ paper, changed: false });
+            releaseProvenance(paper);
+            return done({ paper, changed: true });
+        }
+        case "agent": {
+            // Agent access's changes (agentAccess.js), from the background only: no message
+            // carries a function. `change` checks the Memory as stored now and may change it
+            // in place; it is written only when `change` answers `write: true`
+            const { write, ...result } = await op.change(papers);
+            return write ? done(result) : keep(result);
         }
         case "replace": {
             // the new Memory: written by the page under memoryStaging (fromStaging: its
@@ -395,6 +561,20 @@ export const runMemoryOp = (op) => {
     });
     queue = run.catch(() => {});
     return run;
+};
+
+/**
+ * Runs an operation a page, content script or document sent ({type: "memory"} message).
+ * Never an Agent access change (`agent`: the background's own, it carries a function) nor
+ * an inline Memory (a page's replace goes through memoryStaging), even inside a batch.
+ * @param {object} op
+ * @returns {Promise<{ok: boolean, result?: object, revision?: number, error?: string}>}
+ */
+export const runMemoryOpFromMessage = async (op) => {
+    const ops = op?.op === "batch" && Array.isArray(op.ops) ? [op, ...op.ops] : [op];
+    if (ops.some((o) => o?.op === "agent" || o?.memory !== undefined))
+        return { ok: false, error: "This Memory operation cannot come from a message" };
+    return runMemoryOp(op);
 };
 
 /** In the background: answer the pages' operations (one queue for the whole extension) */

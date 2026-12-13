@@ -43,6 +43,21 @@
 #m-favs[aria-current="true"] .m-fav {
     fill: currentColor;
 }
+/* "Not reviewed yet", under "Added by an agent": its text in line with that item's */
+.m-side .o-nav .m-subnav {
+    height: 30px;
+    padding-left: 36px;
+    font-weight: var(--pm-fw);
+}
+/* "Possible duplicates" is wider than the side bar: on two lines, its count in line */
+#m-duplicates {
+    height: auto;
+    min-height: 34px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    line-height: var(--pm-lh-tight);
+    white-space: normal;
+}
 .m-tagfilter {
     min-height: 28px;
     margin: 0 0 6px;
@@ -443,11 +458,15 @@ th[aria-sort="ascending"] .m-sort .pm-i {
     display: none !important;
 }
 
+/* its buttons wrap onto a second line when the column is narrower than they are */
 .m-bulk {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: center;
     gap: 2px;
     align-self: center;
+    max-width: 100%;
     padding: 5px 6px 5px 14px;
     border: 1px solid var(--pm-border-strong);
     border-radius: var(--pm-r-xl);
@@ -478,6 +497,141 @@ th[aria-sort="ascending"] .m-sort .pm-i {
 .m-bulk .m-bulk-x {
     width: 26px;
     height: 26px;
+}
+
+/* ---------- Find published versions (Unpublished filter): a run, its proposals ---------- */
+.m-pubrun {
+    margin-top: var(--pm-s-4);
+    padding: 10px var(--pm-s-4);
+}
+.m-pubrun:not([hidden]) + .m-tablecard {
+    margin-top: var(--pm-s-3);
+}
+.m-pubrun-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px var(--pm-s-2);
+}
+#m-pubrun-head:not([hidden]) + #m-pubrun-run {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--pm-border);
+}
+.m-pubrun-status {
+    min-width: 0;
+    color: var(--pm-text-2);
+    font-size: var(--pm-fs-sm);
+    overflow-wrap: anywhere;
+}
+#m-pubrun-why {
+    margin-top: 4px;
+}
+.m-pubrun .m-pubrun-x {
+    width: 26px;
+    height: 26px;
+}
+.m-pubrun-list {
+    max-height: min(320px, 40vh);
+    margin-top: 6px;
+    overflow-y: auto;
+}
+.m-pubrun-list:empty {
+    display: none;
+}
+.m-pubrun-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 0;
+    border-top: 1px solid var(--pm-border);
+    font-size: var(--pm-fs-sm);
+    white-space: nowrap;
+}
+.m-pubrun-row .m-pubrun-ptitle {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--pm-text);
+    text-overflow: ellipsis;
+}
+.m-pubrun-row .m-pubrun-venue {
+    color: var(--pm-text);
+    font-weight: var(--pm-fw-medium);
+}
+.m-pubrun-row .m-pubrun-via,
+.m-pubrun-row .m-pubrun-arrow {
+    color: var(--pm-text-3);
+}
+
+/* ---------- Possible duplicates (their filter): pairs of records, the one kept first ---------- */
+.m-dups:not([hidden]) ~ .m-tablecard {
+    margin-top: var(--pm-s-3);
+}
+.m-dups .m-pubrun-list {
+    max-height: min(480px, 55vh);
+}
+.m-dup-row {
+    padding: 10px 0;
+    border-top: 1px solid var(--pm-border);
+    font-size: var(--pm-fs-sm);
+}
+.m-dup-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: var(--pm-s-2);
+    align-items: center;
+}
+.m-dup-paper {
+    min-width: 0;
+    padding: 6px 10px;
+    border: 1px solid var(--pm-border);
+    border-radius: var(--pm-r-md);
+}
+.m-dup-paper.is-kept {
+    border-color: var(--pm-link);
+    background: var(--pm-selected);
+}
+.m-dup-paper.is-kept .pm-label-caps {
+    color: var(--pm-link);
+}
+.m-dup-title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    margin: 2px 0;
+    color: var(--pm-text);
+    font-weight: var(--pm-fw-medium);
+    line-height: var(--pm-lh-tight);
+}
+.m-dup-meta {
+    overflow: hidden;
+    color: var(--pm-text-3);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.m-dup-arrow {
+    color: var(--pm-text-3);
+}
+.m-dup-line {
+    margin-top: 6px;
+}
+.m-dup-why {
+    min-width: 0;
+    color: var(--pm-text-2);
+}
+.m-dups .m-dup-swap {
+    width: 26px;
+    height: 26px;
+}
+/* ⇄: the two records are side by side */
+.m-dup-swap .pm-i {
+    transform: rotate(90deg);
+}
+/* a pair whose write is in progress (aria-disabled keeps the focus where it is) */
+.m-dup-swap[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 /* ---------- detail pane ---------- */
@@ -567,6 +721,23 @@ th[aria-sort="ascending"] .m-sort .pm-i {
 .m-d-h .pm-quiet {
     margin-left: auto;
 }
+/* Find published version, while it looks */
+.m-d-h .pm-quiet[aria-disabled="true"] {
+    background: none;
+    color: var(--pm-text-3);
+    cursor: default;
+}
+/* its status, under Info's header */
+.m-pub {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: var(--pm-s-2);
+    color: var(--pm-text-2);
+    font-size: var(--pm-fs-sm);
+    overflow-wrap: anywhere;
+}
 .m-fields {
     border: 1px solid var(--pm-border);
     border-radius: var(--pm-r-lg);
@@ -655,6 +826,44 @@ th[aria-sort="ascending"] .m-sort .pm-i {
     color: var(--pm-text-3);
     font-size: var(--pm-fs-sm);
 }
+/* "Remove tags…": a checkbox per tag, with its count; the list scrolls, not the dialog */
+.m-untag .m-tagfilter {
+    margin-bottom: var(--pm-s-2);
+}
+.m-untag-list {
+    max-height: min(340px, 50vh);
+    margin: 0 -6px;
+    padding: 0 6px;
+    overflow-y: auto;
+}
+.m-untag-row {
+    display: flex;
+    align-items: center;
+    gap: var(--pm-s-2);
+    min-height: 30px;
+    padding: 2px 8px;
+    border-radius: var(--pm-r-md);
+    color: var(--pm-text);
+    cursor: pointer;
+}
+.m-untag-row:hover {
+    background: var(--pm-surface-2);
+}
+.m-untag-row span:first-of-type {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.m-untag-row .pm-count {
+    margin-left: auto;
+}
+.m-untag .m-untag-proj .pm-label-caps {
+    margin: var(--pm-s-3) 8px 2px;
+}
+.m-untag .m-untag-hint {
+    margin: 0 8px 4px;
+    color: var(--pm-text-3);
+    font-size: var(--pm-fs-sm);
+}
 #pm-fullmemory .pm-ptoast {
     position: fixed;
     bottom: 128px;
@@ -704,6 +913,7 @@ body[data-layout="narrow"] .m-app {
 body[data-layout="narrow"] .m-side,
 body[data-layout="narrow"] .m-detail,
 body[data-layout="narrow"] .m-tablecard,
+body[data-layout="narrow"] .m-pubrun,
 body[data-layout="narrow"] .m-foot {
     display: none !important;
 }

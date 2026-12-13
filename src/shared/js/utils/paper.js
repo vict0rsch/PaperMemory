@@ -5,7 +5,6 @@ import {
     warn,
     logError,
     eventId,
-    miniHash,
     cleanStr,
     sendMessageToBackground,
     getStoredFiles,
@@ -33,7 +32,7 @@ import {
     sanitizeBibtexObject,
 } from "@pmu/bibtexParser.js";
 import { pushToRemote } from "@pmu/sync.js";
-import { tryPreprintMatch } from "@pmu/preprintMatching.js";
+import { tryPreprintMatch, titleKey } from "@pmu/preprintMatching.js";
 import {
     getSource,
     knownPaperPages,
@@ -69,7 +68,8 @@ export const isPaper = async (url, noStored = false) => {
 };
 
 export const findFuzzyPaperMatch = (hashes, paper) => {
-    const paperHash = miniHash(paper.title);
+    const paperHash = titleKey(paper.title);
+    if (!paperHash) return null;
     if (hashes.hasOwnProperty(paperHash)) {
         const matches = hashes[paperHash];
         const nonPreprint = matches.find(
@@ -201,7 +201,14 @@ export const initPaper = async (paper) => {
     return paper;
 };
 
-export const makePaper = async (is, url, tab = false) => {
+// an agent's add whose Source's parse failed or gave no paper (agentIngest.js)
+const parseFailed = () =>
+    Object.assign(new Error("The Source's parse gave no paper"), {
+        agentReason: "parse-failed",
+    });
+
+// rethrow: for an agent's add, throw why no paper was made (its `agentReason`)
+export const makePaper = async (is, url, tab = false, { rethrow = false } = {}) => {
     let paper;
     let start = performance.now();
     info("Making paper...");
@@ -227,16 +234,26 @@ export const makePaper = async (is, url, tab = false) => {
         if (e.message?.includes("Unknown paper source")) {
             throw e;
         }
+        // the Source's code (sourceError), else its parse failed
+        if (rethrow) throw e?.agentReason ? e : parseFailed();
         return;
     }
 
     if (typeof paper === "undefined") {
+        if (rethrow) throw parseFailed();
         return;
     }
     const elapsed = (performance.now() - start) / 1000;
     info(`Paper parsed in ${elapsed.toFixed(2)}s`);
 
-    return await initPaper(paper);
+    // a parsed paper that fails normalization or validation: its parse failed
+    if (!rethrow) return await initPaper(paper);
+    try {
+        return await initPaper(paper);
+    } catch (e) {
+        logError("Error in initPaper:", e);
+        throw parseFailed();
+    }
 };
 
 export const mergePapers = (options = { newPaper: {}, oldPaper: {} }) => {
@@ -306,9 +323,21 @@ export const updatePaperVisits = (paper) => {
  * @param {string} url The url from which to parse a paper
  * @param {object} is The paper's source info
  * @param {object} checks The user's preferences
- * @returns {Promise<{paper: object, id: string, saving: Promise}|undefined>} The paper and
- * its id (`paper.id`, not the id resolved from `url`), or undefined if parsing failed;
- * `saving`: the background's answer to the write ({ok}), which lands after this returns
+ * @param {object} agent Agent access fields `{tags, provenance, projectHash}`, carried by
+ * the first write's operation: the queue adds the tags and Project membership to the paper
+ * as stored, and the Provenance only to a paper this operation creates (memoryQueue.js).
+ * A paper already stored (its id, a url resolving to it, or a fuzzy match) is only
+ * attached: a visit carrying these fields, without merge, promotion, url remapping or
+ * publication lookup
+ * @param {string} doi The DOI `url` was resolved from (an add without a tab), the parsed
+ * paper's DOI when its page gives none
+ * @returns {Promise<{paper: object, id: string, saving: Promise, isNew: boolean, done:
+ * Promise}|undefined>} The paper and its id (`paper.id`, not the id resolved from `url`;
+ * once `saving` has answered, the id written), or undefined if parsing failed; `saving`:
+ * the background's answer to the write ({ok}),
+ * which lands after this returns; `isNew`: whether this call created the paper (final once
+ * `saving` has answered); `done`: resolved once processing has finished, after the last
+ * write
  */
 export const addOrUpdatePaper = async ({
     url,
@@ -322,6 +351,8 @@ export const addOrUpdatePaper = async ({
         done: () => {},
         feedback: null,
     },
+    agent = null,
+    doi = null,
 }) => {
     // start time
     const aouStart = Date.now();
@@ -345,20 +376,37 @@ export const addOrUpdatePaper = async ({
         contentScriptCallbacks.feedback &&
         contentScriptCallbacks.feedback({ loading: true });
 
-    if (id && paperExists && state.papers[id].author.toLowerCase() !== "anonymous") {
+    if (
+        id &&
+        paperExists &&
+        // an agent's add of a stored paper only attaches it (Agent access), even if
+        // anonymous: no re-parse
+        (agent || state.papers[id].author.toLowerCase() !== "anonymous")
+    ) {
         // Update paper if it exists
         paper = updatePaperVisits(state.papers[id]);
         isNew = false;
         saveOp = { op: "visit", id };
     } else {
         // Or create a new one if it does not
-        let newPaper = await makePaper(is, url, tab);
+        // an agent's add: why parsing failed (agentIngest.js)
+        let newPaper = await makePaper(is, url, tab, { rethrow: !!agent });
         if (!newPaper) {
             return;
         }
+        if (doi && !newPaper.doi) newPaper.doi = doi;
         state.titleHashToIds = makeTitleHashToIdList(state.papers);
         const existingId = findFuzzyPaperMatch(state.titleHashToIds, newPaper);
-        if (existingId && store) {
+        // an agent's add of a stored paper (the parsed id, else a fuzzy match) only
+        // attaches it: no merge, promotion or url remapping
+        const storedId = state.papers.hasOwnProperty(newPaper.id)
+            ? newPaper.id
+            : existingId;
+        if (agent && storedId && store) {
+            newPaper = updatePaperVisits(state.papers[storedId]);
+            isNew = false;
+            saveOp = { op: "visit", id: storedId };
+        } else if (existingId && store) {
             // Update paper as already it exists
             let existingPaper = state.papers[existingId];
             const parsed = { ...newPaper };
@@ -451,14 +499,22 @@ export const addOrUpdatePaper = async ({
             anonymousOverwrites: ["author", "year", "venue", "bibtex"],
             visit: true,
         };
+        // a paper found stored (a fuzzy match), deleted meanwhile: not re-created
+        if (!isNew && saveOp.op === "merge") saveOp.ifMissing = "skip";
+        // the pipeline's merge or promotion, not the user's edit: an agent's paper keeps
+        // its Provenance (memoryQueue.js)
+        if (saveOp.op === "merge") saveOp.enrichment = true;
     }
 
     // Map the visited url to the paper if it does not resolve to it yet (e.g. its
     // source reads no id from this url), ahead of the papers write so it is stored
-    // by the time the paper is.
-    if (store && !state.deleted[paper.id] && paper.id !== id) {
+    // by the time the paper is. Not for an agent's add of a stored paper (attach only)
+    if (store && !state.deleted[paper.id] && paper.id !== id && (isNew || !agent)) {
         await updateDuplicatedUrls(url, paper.id);
     }
+
+    // Agent access: the agent's fields go with the first write, the queue applies them
+    if (agent) saveOp.agent = agent;
 
     // Store may be false if the user has disabled:
     //   * paper storage from Abstract URLs
@@ -468,7 +524,10 @@ export const addOrUpdatePaper = async ({
         store && !state.deleted[paper.id]
             ? memoryOp(saveOp)
             : Promise.resolve({ ok: true, result: { paper } });
-    saving.then(async (answer) => {
+    let resolveDone;
+    const done = new Promise((resolve) => (resolveDone = resolve));
+    const result = { paper, id: paper.id, saving, isNew, done };
+    const processing = saving.then(async (answer) => {
         if (!answer.ok) {
             // not saved: say so (never "Saved ✓"), and stop here
             logError("Could not save the paper:", answer.error);
@@ -477,11 +536,15 @@ export const addOrUpdatePaper = async ({
                 contentScriptCallbacks.feedback({ error: "write" });
             console.groupEnd();
             contentScriptCallbacks["done"](paper);
+            resolveDone();
             return;
         }
         if (answer.result?.paper) {
             paper = answer.result.paper;
             if (saveOp.op === "merge") isNew = !!answer.result.created;
+            result.isNew = isNew;
+            // the id written: e.g. a fuzzy match deleted meanwhile, the parsed id's paper
+            result.id = paper.id;
         }
         // tell the content script the paper has been parsed/updated
         contentScriptCallbacks["update"](paper);
@@ -511,8 +574,12 @@ export const addOrUpdatePaper = async ({
             store && logOk("Updated '" + paper.title + "' in your Memory");
         }
 
-        // anyway: try and update note with actual publication
-        if (!paper.note || !paper.venue || paper.author.toLowerCase() === "anonymous") {
+        // anyway: try and update note with actual publication (not for an agent's add of a
+        // stored paper: it only attaches it)
+        if (
+            (isNew || !agent) &&
+            (!paper.note || !paper.venue || paper.author.toLowerCase() === "anonymous")
+        ) {
             const preprintMatch = await tryPreprintMatch(paper);
             for (const key of ["note", "venue", "bibtex", "doi"]) {
                 if (!paper[key] || key === "bibtex") {
@@ -544,6 +611,8 @@ export const addOrUpdatePaper = async ({
                     id: paper.id,
                     fields,
                     ifEmpty: ["note", "venue", "venueFull", "doi"],
+                    // not the user's edit: an agent's paper keeps its Provenance
+                    enrichment: true,
                 });
                 if (answer.ok && answer.result?.paper) paper = answer.result.paper;
             }
@@ -555,9 +624,14 @@ export const addOrUpdatePaper = async ({
         info(`Done processing paper (${(Date.now() - aouStart) / 1e3}s).`);
         console.groupEnd();
         contentScriptCallbacks["done"](paper);
+        resolveDone();
     });
+    // whatever fails while processing, the caller (e.g. an agent's add) stops waiting
+    processing
+        .catch((e) => logError("Could not finish processing the paper:", e))
+        .finally(resolveDone);
 
-    return { paper, id: paper.id, saving };
+    return result;
 };
 
 /**
@@ -596,7 +670,8 @@ export const makeMdLink = (paper, prefs = {}) => {
  */
 export const addPaperToTitleHashToId = (paper) => {
     const id = paper.id;
-    const hashedTitle = miniHash(paper.title);
+    const hashedTitle = titleKey(paper.title);
+    if (!hashedTitle) return;
     if (!state.titleHashToIds.hasOwnProperty(hashedTitle)) {
         state.titleHashToIds[hashedTitle] = [];
     }

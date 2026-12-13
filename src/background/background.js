@@ -8,17 +8,15 @@ import {
     updateGistFile,
 } from "@pmu/sync.js";
 import { getStorage, setStorage } from "@pmu/data.js";
-import { runMemoryOp, serveMemoryOps } from "@pmu/memoryQueue.js";
+import { runMemoryOpFromMessage, serveMemoryOps } from "@pmu/memoryQueue.js";
 import { openWelcomeOnInstall } from "@pm/background/welcome.js";
 import { applyIgnoreSources } from "@pmu/ignoreSources.js";
 import { isSourceURL, parseIdFromUrl } from "@pmu/urls.js";
 import { initState, downloadPaperPdf } from "@pmu/state.js";
 import { matchPapersToFiles } from "@pmu/files.js";
 import {
-    trySemanticScholar,
     tryCrossRef,
     tryDBLP,
-    tryOpenAlex,
     isPreprintRecord,
     MATCH_TIMEOUT,
 } from "@pmu/preprintMatching.js";
@@ -33,6 +31,20 @@ import {
     miniHash,
     getStoredFiles,
 } from "@pmu/functions.js";
+import { initAgentAccess } from "@pm/background/agentAccess.js";
+import { fetchArxivMeta } from "@pm/background/arxivMeta.js";
+import {
+    searchSemanticScholar,
+    checkSemanticScholarKey,
+} from "@pm/background/semanticScholar.js";
+import { searchOpenAlex, checkOpenAlexKey } from "@pm/background/openAlex.js";
+import { createBadge } from "@pm/background/badge.js";
+
+// the options page's API key checks, by port name
+const KEY_CHECKS = new Map([
+    ["PaperMemorySemanticScholarKeyCheck", checkSemanticScholarKey],
+    ["PaperMemoryOpenAlexKeyCheck", checkOpenAlexKey],
+]);
 
 export function initBackground() {
     serveMemoryOps(); // this context runs the Memory's write queue for every page
@@ -43,30 +55,9 @@ export function initBackground() {
     // Firefox MV2 exposes browserAction instead of action
     const actionApi = chrome.action ?? chrome.browserAction;
 
-    const badgeOk = () => {
-        actionApi.setBadgeText({ text: "OK!" });
-        actionApi.setBadgeBackgroundColor({ color: "rgb(68, 164, 68)" });
-    };
-
-    const badgeWait = (text) => {
-        actionApi.setBadgeText({ text });
-        actionApi.setBadgeBackgroundColor({ color: "rgb(189, 127, 10)" });
-    };
-
-    const badgeError = () => {
-        actionApi.setBadgeText({ text: "Error" });
-        actionApi.setBadgeBackgroundColor({ color: "rgb(195, 40, 56)" });
-    };
-
-    const badgeClear = (preventTimeout = false) => {
-        if (preventTimeout) {
-            actionApi.setBadgeText({ text: "" });
-        } else {
-            setTimeout(() => {
-                actionApi.setBadgeText({ text: "" });
-            }, 2000);
-        }
-    };
+    // sync's states, and the pairing requests waiting for the user (Agent access)
+    const { badgeOk, badgeWait, badgeError, badgeClear, setPairingBadge } =
+        createBadge(actionApi);
 
     const initGist = async () => {
         if (!(await shouldSync())) {
@@ -120,18 +111,24 @@ export function initBackground() {
 
     // Remove DOM-dependent setFaviconCode since it's not needed in service worker
 
+    // OpenReview's JSON answer; a refusal (e.g. 403 ChallengeRequiredError, or a page
+    // that is not JSON) with its HTTP status, which OpenReviewSource.parse reports
+    const fetchOpenReviewAPI = async (api) => {
+        const response = await fetch(api);
+        const json = await response.json().catch(() => ({}));
+        return response.ok ? json : { ...json, status: response.status };
+    };
+
     const fetchOpenReviewNoteJSON = async (url) => {
         const match = url.match(/id=([\w-]+)/);
         if (!match) return;
         const id = match[1];
         const api = `https://api.openreview.net/notes?id=${id}`;
-        let response = await fetch(api);
-        let json = await response.json();
+        let json = await fetchOpenReviewAPI(api);
         if (json["status"] === 404) {
             warn("Note not found in api.openreview.net, trying api2.openreview.net...");
             const api2 = `https://api2.openreview.net/notes?id=${id}`;
-            response = await fetch(api2);
-            json = await response.json();
+            json = await fetchOpenReviewAPI(api2);
         }
         return json;
     };
@@ -141,15 +138,13 @@ export function initBackground() {
         if (!match) return;
         const id = match[1];
         const api = `https://api.openreview.net/notes?forum=${id}`;
-        let response = await fetch(api);
-        let json = await response.json();
-        if (json["status"] === 404 || json["notes"].length === 0) {
+        let json = await fetchOpenReviewAPI(api);
+        if (json["status"] === 404 || !json["notes"]?.length) {
             warn(
                 "Forum not found in api.openreview.net, trying api2.openreview.net...",
             );
             const api2 = `https://api2.openreview.net/notes?forum=${id}`;
-            response = await fetch(api2);
-            json = await response.json();
+            json = await fetchOpenReviewAPI(api2);
         }
         return json;
     };
@@ -241,15 +236,17 @@ export function initBackground() {
             const remoteSyncId = state.gistData["__syncId"];
             delete state.gistData["__syncId"];
 
-            let remotePapers;
             if (remoteSyncId === localSyncID) {
-                remotePapers = (await getStorage("papers")) ?? {};
-            } else {
-                remotePapers = state.gistData;
-            }
-            if (remoteSyncId === localSyncID) {
+                // this browser's own last upload: nothing to apply. A copy of the Memory
+                // written back by the page would undo what changed here since it was
+                // read (e.g. a paper an agent added meanwhile)
                 warn("Pulled sync data from same device, ignoring.");
+                console.groupEnd();
+                badgeOk();
+                badgeClear();
+                return report ? { ok: true, sameDevice: true } : { sameDevice: true };
             }
+            let remotePapers = state.gistData;
 
             if (typeof remotePapers === "string") {
                 try {
@@ -339,18 +336,6 @@ export function initBackground() {
             console.groupEnd();
             return { ok: false, error: String(e?.message ?? e) };
         }
-    };
-
-    const fetchArxivXML = async (paperId) => {
-        const arxivId = paperId.replace("Arxiv-", "").replace("_", "/");
-        const response = await fetch(
-            "https://export.arxiv.org/api/query?" +
-                new URLSearchParams({ id_list: arxivId }),
-        );
-        if (!response.ok) {
-            throw new Error(`arXiv API responded with ${response.status}`);
-        }
-        return response.text();
     };
 
     /** The paper's PDF in the downloads (PaperMemoryStore), or null */
@@ -447,7 +432,7 @@ export function initBackground() {
         return { id, ok: true };
     };
 
-    chrome.runtime.onMessage.addListener((payload, sender, sendResponse) => {
+    const handleBackgroundMessage = (payload, sender, sendResponse) => {
         if (sender.id !== chrome.runtime.id) {
             return;
         }
@@ -481,7 +466,7 @@ export function initBackground() {
                 });
         } else if (payload.type === "memory") {
             // the one queue that writes the Memory (memoryQueue.js)
-            runMemoryOp(payload.op).then(sendResponse);
+            runMemoryOpFromMessage(payload.op).then(sendResponse);
         } else if (payload.type === "ignoreSources") {
             // the one queue that writes ignoreSources (ignoreSources.js)
             applyIgnoreSources(payload.change).then(
@@ -512,23 +497,31 @@ export function initBackground() {
                     sendResponse(undefined);
                 });
         } else if (payload.type === "try-semantic-scholar") {
-            trySemanticScholar(payload.paper, false).then(sendResponse);
+            // a rejection still answers, or BibMatcher waits for ever
+            searchSemanticScholar(payload.paper).then(sendResponse, () =>
+                sendResponse({ status: 404 }),
+            );
         } else if (payload.type === "try-cross-ref") {
             tryCrossRef(payload.paper, false).then(sendResponse);
         } else if (payload.type === "try-dblp") {
             tryDBLP(payload.paper, false).then(sendResponse);
         } else if (payload.type === "try-openalex") {
-            tryOpenAlex(payload.paper, false).then(sendResponse);
-        } else if (payload.type === "fetch-arxiv-xml") {
-            fetchArxivXML(payload.paperId)
+            // a rejection still answers, or BibMatcher waits for ever
+            searchOpenAlex(payload.paper).then(sendResponse, () => sendResponse({}));
+        } else if (payload.type === "fetch-arxiv-meta") {
+            // {title, authors, year}, else {status}: why not (e.g. 429, arXiv limits
+            // PaperMemory's requests), which the arXiv parse reports
+            fetchArxivMeta(payload.paperId)
                 .then(sendResponse)
                 .catch((e) => {
-                    logError("[fetchArxivXML]", e);
-                    sendResponse("");
+                    logError("[fetchArxivMeta]", e);
+                    sendResponse({ status: 0 });
                 });
         }
         return true;
-    });
+    };
+
+    chrome.runtime.onMessage.addListener(handleBackgroundMessage);
 
     chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
         if (changeInfo.status) {
@@ -618,6 +611,27 @@ export function initBackground() {
                 log("[chrome.runtime.onConnect] Popup disconnected.");
                 await pushSyncPapers();
             });
+        } else if (KEY_CHECKS.has(port.name)) {
+            // the options page's key checks: a port, as a runtime message would reach
+            // every extension page; from the options page only (not the offscreen
+            // agentIngest.html)
+            if (
+                port.sender.url?.split(/[?#]/)[0] !==
+                chrome.runtime.getURL("options.html")
+            ) {
+                port.disconnect();
+                return;
+            }
+            let open = true;
+            port.onDisconnect.addListener(() => (open = false));
+            port.onMessage.addListener((msg) => {
+                KEY_CHECKS.get(port.name)(msg.key)
+                    .catch(() => ({ result: "unconfirmed" }))
+                    // the page may have closed meanwhile
+                    .then((answer) => open && port.postMessage(answer));
+            });
         }
     });
+
+    initAgentAccess({ pushSyncPapers, handleBackgroundMessage, setPairingBadge });
 } // end initBackground

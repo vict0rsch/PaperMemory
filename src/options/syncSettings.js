@@ -16,6 +16,12 @@ import {
     sendMessageToBackground,
 } from "@pmu/functions.js";
 import { mergePapers } from "@pmu/paper.js";
+import { releaseMergedProvenance } from "@pmu/memoryQueue.js";
+import {
+    NOT_DUPLICATES,
+    notDuplicatePairs,
+    prunedNotDuplicates,
+} from "@pmu/duplicates.js";
 import {
     shouldSync,
     getGist,
@@ -202,20 +208,30 @@ const startSync = async () => {
             const merged = {
                 __dataVersion: Math.min(data.__dataVersion, localPapers.__dataVersion),
             };
+            // papers only: the Memory's internal entries (__dataVersion, a device's
+            // __syncId…) are not papers to merge
             for (const key of Object.keys(localPapers)) {
-                if (key === "__dataVersion") continue;
+                if (key.startsWith("__")) continue;
                 merged[key] = data[key]
-                    ? mergePapers({
-                          newPaper: data[key],
-                          oldPaper: localPapers[key],
-                          overwrites: [],
-                          syncMerge: true,
-                      })
+                    ? releaseMergedProvenance(
+                          mergePapers({
+                              newPaper: data[key],
+                              oldPaper: localPapers[key],
+                              overwrites: [],
+                              syncMerge: true,
+                          }),
+                      )
                     : localPapers[key];
             }
             for (const key of Object.keys(data)) {
-                if (key !== "__dataVersion" && !merged[key]) merged[key] = data[key];
+                if (!key.startsWith("__") && !merged[key]) merged[key] = data[key];
             }
+            // the pairs either side said are not duplicates (duplicates.js)
+            const notDuplicates = prunedNotDuplicates(merged, [
+                ...notDuplicatePairs(localPapers),
+                ...notDuplicatePairs(data),
+            ]);
+            if (notDuplicates.length) merged[NOT_DUPLICATES] = notDuplicates;
             const written = await writeLocal(merged);
             await updateGistFile({ file, content: written, gistId });
         }

@@ -737,12 +737,13 @@ const downloadPdf = async () => {
         return;
     }
     if (!state.papers.hasOwnProperty(id)) {
-        const title = await fetch(
-            `https://export.arxiv.org/api/query?id_list=${id.split("-")[1]}`,
-        ).then((data) => {
-            return $($(data).find("entry title")[0]).text();
-        });
-        downloadURI(pdfUrl, `${title}.pdf`);
+        // its title, from DataCite or arXiv (the background), else its arXiv id
+        const { title } =
+            (await sendMessageToBackground({
+                type: "fetch-arxiv-meta",
+                paperId: id,
+            })) ?? {};
+        downloadURI(pdfUrl, `${title || id.replace("Arxiv-", "")}.pdf`);
     } else {
         let title = stateTitleFunction(id);
         if (!title.endsWith(".pdf")) {

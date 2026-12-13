@@ -64,7 +64,7 @@ export const state = {
     sortKey: "",
     sortReversed: false, // Memory sort direction: oldest first (or Z to A, fewest first)
     timerIdMap: new WeakMap(), // memory title tooltips
-    titleHashToIds: {}, // (miniHash(title) -> [ids])
+    titleHashToIds: {}, // (titleKey(title) -> [ids])
     titleFunction: null, // function(paper) => string
     urlHashToId: {}, // (miniHash(url) => id)
 };
@@ -145,6 +145,9 @@ export const prefsCheckDefaultFalse = [
  * All keys to retrieve from the menu, the checkboxes + the custom pdf function
  */
 export const prefsStorageKeys = [...prefsCheckNames, "pdfTitleFn"];
+
+// storage keys holding a Credential (see CONTEXT.md § Credential)
+export const CREDENTIAL_KEYS = ["syncPAT", "semanticScholarKey", "openAlexKey"];
 
 export const overrideDBLPVenues = {
     "J. Mach. Learn. Res.": "JMLR",

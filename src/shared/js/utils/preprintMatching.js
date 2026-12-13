@@ -1,4 +1,6 @@
-// Preprint / publication discovery helpers (used by paper.js, background, bibMatcher, options).
+// Preprint / publication discovery helpers (used by paper.js, urls.js, the background
+// (background.js, arxivMeta.js), bibMatcher, fullMemory, the popup's memory.js, the options
+// page's io.js and debug.js).
 import {
     log,
     info,
@@ -10,7 +12,7 @@ import {
 } from "@pmu/functions.js";
 import { journalAbbreviations } from "@pmu/config.js";
 import { bibtexToObject, bibtexToString } from "@pmu/bibtexParser.js";
-import { fetchJSON } from "@pmu/parsers.js";
+import { fetchJSON, crossrefMailto } from "@pmu/parsers.js";
 import { readJournalAbbreviations } from "@pmu/state.js";
 import { semanticScholarVenue, abbreviateVenue } from "@pmu/venues.js";
 
@@ -19,14 +21,21 @@ import { semanticScholarVenue, abbreviateVenue } from "@pmu/venues.js";
 // -------------------------------
 
 /**
- * A title compared loosely: lowercase letters (any script, accents dropped by NFKD) and
- * digits only
+ * A title compared loosely: lowercase letters (any script, accents folded: NFKD without
+ * combining marks) and digits only, without the article "the" anywhere and "a" / "an" as
+ * the first word ("Vitamin A deficiency", "Plan A" keep theirs; "AI" and "A100" are whole
+ * other words)
  */
 export const titleKey = (title) =>
-    String(title ?? "")
-        .normalize("NFKD")
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]/gu, "");
+    (
+        String(title ?? "")
+            .normalize("NFKD")
+            .replace(/\p{M}/gu, "")
+            .toLowerCase()
+            .match(/[\p{L}\p{N}]+/gu) ?? []
+    )
+        .filter((w, i) => w !== "the" && !(i === 0 && (w === "a" || w === "an")))
+        .join("");
 
 /** Same title, never for empty keys (a title made of punctuation only matches nothing) */
 const sameTitle = (a, b) => {
@@ -163,12 +172,19 @@ const withDeadline = (options = {}) => ({
     signal: AbortSignal.timeout(MATCH_TIMEOUT),
 });
 
-/** fetchJSON, tried once more after a short wait when the API answers 429 (rate limit) */
+/** fetchJSON that answers {data: null, status} where it throws: a lookup does without */
+const fetchJSONSoft = (url, options) =>
+    fetchJSON(url, withDeadline(options)).catch((e) => ({
+        data: null,
+        status: e.status || undefined,
+    }));
+
+/** fetchJSONSoft, tried once more after a short wait when the API answers 429 (rate limit) */
 const fetchJSONRetry = async (url, options, wait = 1500) => {
-    let response = await fetchJSON(url, withDeadline(options));
+    let response = await fetchJSONSoft(url, options);
     if (response.status === 429) {
         await new Promise((resolve) => setTimeout(resolve, wait));
-        response = await fetchJSON(url, withDeadline(options));
+        response = await fetchJSONSoft(url, options);
     }
     return response;
 };
@@ -190,7 +206,7 @@ export const tryCrossRef = async (paper, toBackground) => {
     }
     try {
         // the 5 best title matches: the published version is not always the first one
-        const api = `https://api.crossref.org/works?rows=5&mailto=schmidtv%40mila.quebec&select=event%2Ctitle%2Cissued%2Ctype%2CDOI&query.title=${encodeURIComponent(
+        const api = `https://api.crossref.org/works?rows=5&mailto=${await crossrefMailto()}&select=event%2Ctitle%2Cissued%2Ctype%2CDOI&query.title=${encodeURIComponent(
             paper.title,
         )}`;
         const response = await fetch(api, withDeadline());
@@ -258,8 +274,16 @@ const DBLP_SPARQL = "https://sparql.dblp.org/sparql";
  * @param {string} title
  * @returns {string}
  */
-/** The SPARQL filter's key (ASCII letters and digits); titleKey checks the hits after */
-const asciiKey = (title) => title.toLowerCase().replace(/[^a-z0-9]/g, "");
+/**
+ * The SPARQL filter's key (ASCII letters and digits, articles dropped like titleKey does);
+ * accents are not folded: they are dropped here and by the server's [^a-z0-9], and
+ * titleKey checks the hits after
+ */
+const asciiKey = (title) =>
+    title
+        .toLowerCase()
+        .replace(/^\W*(a|an)\b|\bthe\b/g, " ")
+        .replace(/[^a-z0-9]/g, "");
 
 /** DBLP's volume / track qualifiers, not part of the venue: "NAACL-HLT (1)", "ICLR (Poster)" */
 const DBLP_TRACK =
@@ -288,7 +312,7 @@ SELECT ?p ?title ?venue ?year ?type ?doi WHERE {
   ?text ql:contains-entity ?title . ?text ql:contains-word "${words}" .
   ?p dblp:title ?title . ?p dblp:yearOfPublication ?year .
   OPTIONAL { ?p dblp:publishedIn ?venue } OPTIONAL { ?p dblp:bibtexType ?type } OPTIONAL { ?p dblp:doi ?doi }
-  FILTER(REPLACE(LCASE(STR(?title)), "[^a-z0-9]", "") = "${asciiKey(title)}")
+  FILTER(REPLACE(REPLACE(LCASE(STR(?title)), "^\\\\W*(a|an)\\\\b|\\\\bthe\\\\b", " "), "[^a-z0-9]", "") = "${asciiKey(title)}")
 } LIMIT 20`;
 };
 
@@ -297,7 +321,8 @@ export const tryDBLP = async (paper, toBackground) => {
         return await sendMessageToBackground({ type: "try-dblp", paper });
     }
     try {
-        if (!titleKey(paper.title) || !asciiKey(paper.title)) return {};
+        // nothing its index can look for: no match, without asking (not a failure)
+        if (!titleKey(paper.title) || !asciiKey(paper.title)) return { status: 200 };
         const { data, status } = await fetchJSONRetry(
             `${DBLP_SPARQL}?query=${encodeURIComponent(dblpQuery(paper.title))}`,
             { headers: { Accept: "application/sparql-results+json" } },
@@ -366,19 +391,23 @@ export const tryDBLP = async (paper, toBackground) => {
     }
 };
 
-export const trySemanticScholar = async (paper, toBackground) => {
-    if (toBackground) {
-        return await sendMessageToBackground({
-            type: "try-semantic-scholar",
-            paper,
-        });
-    }
+/**
+ * A Semantic Scholar match for the paper. Every context goes through the background,
+ * which holds the user's key and Semantic Scholar's rate limits
+ */
+export const trySemanticScholar = async (paper) => {
+    return await sendMessageToBackground({ type: "try-semantic-scholar", paper });
+};
+
+/** The Semantic Scholar search URL for the paper's title */
+export const semanticScholarSearchUrl = (paper) =>
+    `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(
+        paper.title,
+    )}&fields=title,venue,year,authors,externalIds,url,publicationVenue&limit=5`;
+
+/** The paper's match in Semantic Scholar's answer ({data, status}) to its search */
+export const semanticScholarMatch = async (paper, { data, status }) => {
     try {
-        const { data, status } = await fetchJSONRetry(
-            `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(
-                paper.title,
-            )}&fields=title,venue,year,authors,externalIds,url,publicationVenue&limit=5`,
-        );
         const matches = data;
 
         if (matches && Array.isArray(matches.data) && matches.data.length > 0) {
@@ -476,16 +505,24 @@ export const tryGoogleScholar = async (paper) => {
 // team and on the same data, replaces it.
 const OPENALEX_PUBLISHED = new Set(["journal", "conference"]);
 
-export const tryOpenAlex = async (paper, toBackground) => {
-    if (toBackground) {
-        return await sendMessageToBackground({ type: "try-openalex", paper });
-    }
+/**
+ * An OpenAlex match for the paper. Every context goes through the background, which holds
+ * the user's key and OpenAlex's rate limits
+ */
+export const tryOpenAlex = async (paper) => {
+    return await sendMessageToBackground({ type: "try-openalex", paper });
+};
+
+/** The OpenAlex search URL for the paper's title */
+export const openAlexSearchUrl = (paper) => {
+    // "," and "|" separate filter values: not part of the searched title
+    const query = encodeURIComponent(paper.title.replace(/[,|]/g, " "));
+    return `https://api.openalex.org/works?filter=title.search:${query}&per_page=10&select=id,doi,display_name,publication_year,type,primary_location`;
+};
+
+/** The paper's match in OpenAlex's answer ({data, status}) to its search */
+export const openAlexMatch = async (paper, { data, status }) => {
     try {
-        // "," and "|" separate filter values: not part of the searched title
-        const query = encodeURIComponent(paper.title.replace(/[,|]/g, " "));
-        const { data, status } = await fetchJSONRetry(
-            `https://api.openalex.org/works?filter=title.search:${query}&per_page=10&select=id,doi,display_name,publication_year,type,primary_location`,
-        );
         const results = data?.results;
         const match = (Array.isArray(results) ? results : []).find((work) => {
             // a malformed record is skipped, not the whole answer
@@ -545,7 +582,7 @@ export const tryPreprintMatch = async (paper) => {
     let names = ["GoogleScholar", "SemanticScholar", "CrossRef", "DBLP", "OpenAlex"];
     let matchPromises = [
         silentPromiseTimeout(tryGoogleScholar(paper)),
-        silentPromiseTimeout(trySemanticScholar(paper, true)),
+        silentPromiseTimeout(trySemanticScholar(paper)),
         silentPromiseTimeout(tryCrossRef(paper)),
         silentPromiseTimeout(tryDBLP(paper)),
         silentPromiseTimeout(tryOpenAlex(paper)),
@@ -563,3 +600,94 @@ export const tryPreprintMatch = async (paper) => {
 
     return { note, venue, venueFull, bibtex, doi };
 };
+
+/**
+ * A paper whose published version can be looked for: no publication venue yet, and not a
+ * website (fullMemory's Unpublished filter, Find published version(s))
+ * @param {object} paper
+ * @returns {boolean}
+ */
+export const isUnpublished = (paper) => !paper.venue && paper.source !== "website";
+
+// asked one after the other, in this order; the first one that finds a publication wins
+const PUBLISHED_SOURCES = [
+    ["dblp.org", tryDBLP],
+    ["crossref.org", tryCrossRef],
+    ["semanticscholar.org", trySemanticScholar],
+    ["openalex.org", tryOpenAlex],
+];
+/** The services findPublished asks, in order */
+export const PUBLISHED_SERVICES = PUBLISHED_SOURCES.map(([name]) => name);
+
+/** How long looking for one paper's published version may take, all services together (ms) */
+export const FIND_TIMEOUT = 30000;
+
+/**
+ * A paper's published version, looked up on each service in turn, within FIND_TIMEOUT for
+ * all of them (each request also has the MATCH_TIMEOUT deadline)
+ * @param {object} paper
+ * @param {(name: string) => void} [onProvider] Gets each service's name before it is asked
+ * @param {{signal?: AbortSignal, timeout?: number}} [opts] signal: once it is aborted, no
+ *   other service is asked (the one being asked is awaited); timeout: FIND_TIMEOUT
+ * @returns {Promise<{match?: object, source?: string, failed: string[], reasons: object, stopped?: boolean}>}
+ *   The first match and the service that found it; `failed`: the services that gave no
+ *   answer (no response, a timeout, none in the time left) or an error status (e.g. 429),
+ *   unlike those answering no match; `reasons`: each failed service's reason, by name
+ *   ("limited requests": 429, "didn’t answer": no status, "failed": another one);
+ *   `stopped`: the signal ended it before every service was asked
+ */
+export const findPublished = async (
+    paper,
+    onProvider = () => {},
+    { signal, timeout = FIND_TIMEOUT } = {},
+) => {
+    const failed = [];
+    const reasons = {};
+    const end = Date.now() + timeout;
+    for (const [name, find] of PUBLISHED_SOURCES) {
+        if (signal?.aborted) return { failed, reasons, stopped: true };
+        // no answer within the time left (none left: not asked), as no answer at all
+        let match;
+        const left = end - Date.now();
+        if (left > 0) {
+            onProvider(name);
+            match = await silentPromiseTimeout(find(paper), left);
+        }
+        if (match?.venue) return { match, source: name, failed, reasons };
+        const status = match?.status;
+        if (!/^2\d\d$/.test(String(status))) {
+            failed.push(name);
+            // no status (0 or none): no response, a timeout, none in the time left
+            reasons[name] =
+                status === 429
+                    ? "limited requests"
+                    : status
+                      ? "failed"
+                      : "didn’t answer";
+        }
+    }
+    return { failed, reasons };
+};
+
+/**
+ * What accepting a published version writes on the paper (fullMemory's Accept and Apply):
+ * its venue, full venue and BibTeX, the publication's year when it differs, a note and a
+ * DOI only where the paper has none
+ * @param {object} paper The paper the match was found for
+ * @param {object} match findPublished's match
+ * @returns {object} The fields, without the empty ones
+ */
+export const publishedFields = (paper, match) =>
+    Object.fromEntries(
+        Object.entries({
+            venue: match.venue,
+            venueFull: match.venueFull,
+            year:
+                match.year &&
+                String(match.year) !== String(paper.year) &&
+                String(match.year),
+            note: !paper.note && match.note,
+            bibtex: match.bibtex,
+            doi: !paper.doi && validDoi(match.doi),
+        }).filter(([, v]) => v),
+    );

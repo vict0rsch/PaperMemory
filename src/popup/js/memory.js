@@ -14,6 +14,8 @@ import { isPaper, addOrUpdatePaper } from "@pmu/paper.js";
 import { sortMemory } from "@pmu/state.js";
 import { onPapersChange } from "@pmu/data.js";
 import { memoryOp } from "@pmu/memoryQueue.js";
+import { isUnpublished } from "@pmu/preprintMatching.js";
+import { findDuplicates } from "@pmu/duplicates.js";
 import {
     findEl,
     setHTML,
@@ -27,11 +29,13 @@ import {
     getMemoryEditHTML,
     getMemoryEmptyHTML,
     getNoMemoryHTML,
+    labelAgentBadges,
 } from "@pm/popup/js/templates.js";
 import {
     closeMenu,
     fitTextarea,
     popupMain,
+    refreshPaperViewBadge,
     refreshPaperViewFields,
     setActiveTab,
     showToast,
@@ -201,6 +205,7 @@ const rowFocusTarget = (row, el) => {
 };
 
 export const refreshPaperDisplays = (id, { paperView = true } = {}) => {
+    refreshPaperViewBadge(id); // whatever the fields: an edit may have released the Provenance
     const row = findEl({ element: `memory-container--${id}` });
     if (row && !row.classList.contains("is-edit") && state.papers[id]) {
         // what the user opened in the row stays open (a visit, here or elsewhere, re-renders
@@ -214,6 +219,7 @@ export const refreshPaperDisplays = (id, { paperView = true } = {}) => {
         tpl.innerHTML = getMemoryItemHTML(state.papers[id]).trim();
         const next = tpl.content.firstElementChild;
         row.replaceWith(next);
+        labelAgentBadges(next);
         if (noteOpen) {
             const more = next.querySelector(".pm-note-more");
             next.querySelector(".pm-item-note")?.classList.add("is-open");
@@ -254,6 +260,7 @@ export const followMemoryChanges = ({ paperView = () => true } = {}) =>
  */
 export const applyMemoryChanges = (ids, { paperView = () => true } = {}) => {
     for (const id of ids) {
+        refreshPaperViewBadge(id);
         if (state.papers[id]) openEditors.get(id)?.(state.papers[id]);
         else openEditors.delete(id); // deleted elsewhere: its row and form go below
     }
@@ -449,6 +456,15 @@ const filterTest = (filter) => {
     if (filter.type === "code") return codeTest(filter.value);
     if (filter.type === "year") return yearTest(parseYears(filter.value));
     if (filter.type === "fav") return (paper) => !!paper.favorite;
+    if (filter.type === "unpublished") return isUnpublished;
+    if (filter.type === "duplicates") {
+        const ids = new Set(findDuplicates(state.papers).flatMap((pair) => pair.ids));
+        return (paper) => ids.has(paper.id);
+    }
+    if (filter.type === "agent")
+        return (paper) =>
+            !!paper.provenance &&
+            (filter.value !== "unreviewed" || !paper.provenance.releasedAt);
     return () => true;
 };
 
@@ -558,8 +574,19 @@ export const setMemorySort = (key, reversed = false) => {
 // ----- pills
 
 const FILTER_NAMES = { tag: "tag", code: "code", year: "year" };
+// papers an agent added (fullMemory's sidebar): "" all of them, "unreviewed" those the user
+// has not edited or marked reviewed since (their Provenance is not released)
+const AGENT_FILTERS = { "": "Added by an agent", unreviewed: "Not reviewed yet" };
 const filterText = (f) =>
-    f.type === "fav" ? "favourites" : `${FILTER_NAMES[f.type]} ${f.value}`;
+    f.type === "fav"
+        ? "favourites"
+        : f.type === "unpublished"
+          ? "unpublished"
+          : f.type === "duplicates"
+            ? "possible duplicates"
+            : f.type === "agent"
+              ? AGENT_FILTERS[f.value].toLowerCase()
+              : `${FILTER_NAMES[f.type]} ${f.value}`;
 
 /** Filter pills under the field, the "N filters" chip and the favourites star */
 export const renderFilters = () => {
@@ -570,17 +597,36 @@ export const renderFilters = () => {
         state.memoryFilters.forEach((filter, i) => {
             const chip = document.createElement("span");
             chip.className = "pm-chip pm-chip-filter";
+            const agent = filter.type === "agent";
+            const unpublished = filter.type === "unpublished";
+            const duplicates = filter.type === "duplicates";
             chip.title =
                 filter.type === "fav"
                     ? "Favourites only"
-                    : `${filter.type}: ${filter.value}`;
-            if (filter.type !== "fav") {
+                    : unpublished
+                      ? "No publication venue yet"
+                      : duplicates
+                        ? "Papers that may be saved twice"
+                        : agent
+                          ? `Added by an agent${filter.value ? ", not reviewed yet" : ""}`
+                          : `${filter.type}: ${filter.value}`;
+            if (agent) chip.innerHTML = icon("bot");
+            else if (filter.type !== "fav" && !unpublished && !duplicates) {
                 const b = document.createElement("b");
                 b.textContent = FILTER_NAMES[filter.type];
                 chip.append(b);
             }
             const text = document.createElement("span");
-            text.textContent = filter.type === "fav" ? "★ Favourites" : filter.value;
+            text.textContent =
+                filter.type === "fav"
+                    ? "★ Favourites"
+                    : unpublished
+                      ? "Unpublished"
+                      : duplicates
+                        ? "Possible duplicates"
+                        : agent
+                          ? AGENT_FILTERS[filter.value]
+                          : filter.value;
             const x = document.createElement("button");
             x.type = "button";
             x.className = "pm-chip-x";
@@ -655,6 +701,30 @@ export const toggleFavouritesFilter = () => {
     const i = state.memoryFilters.findIndex((f) => f.type === "fav");
     i >= 0 ? removeFilter(i) : addFilter({ type: "fav", value: "" });
     renderSortMenu();
+};
+
+/** Papers with no publication venue yet (fullMemory's sidebar), on or off */
+export const toggleUnpublishedFilter = () => {
+    const i = state.memoryFilters.findIndex((f) => f.type === "unpublished");
+    i >= 0 ? removeFilter(i) : addFilter({ type: "unpublished", value: "" });
+};
+
+/** Papers that may be the same paper as another one (fullMemory's sidebar), on or off */
+export const toggleDuplicatesFilter = () => {
+    const i = state.memoryFilters.findIndex((f) => f.type === "duplicates");
+    i >= 0 ? removeFilter(i) : addFilter({ type: "duplicates", value: "" });
+};
+
+/**
+ * Papers an agent added (fullMemory's sidebar), on or off: one agent filter at a time, so it
+ * replaces the other
+ * @param {"" | "unreviewed"} value "" all of them, "unreviewed" those not reviewed yet
+ */
+export const toggleAgentFilter = (value) => {
+    const i = state.memoryFilters.findIndex((f) => f.type === "agent");
+    if (i >= 0 && state.memoryFilters[i].value === value) return removeFilter(i);
+    if (i >= 0) state.memoryFilters.splice(i, 1);
+    addFilter({ type: "agent", value });
 };
 
 /**
@@ -992,6 +1062,7 @@ export const displayMemoryTable = (pagination = 0) => {
     } else {
         memoryTable.insertAdjacentHTML("beforeend", rows.join(""));
     }
+    labelAgentBadges(memoryTable);
     markNotes(memoryTable);
     addEventsToMemoryItems();
     info("Display duration (s): " + (Date.now() - start) / 1e3);

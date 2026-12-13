@@ -22,36 +22,39 @@ import {
 } from "@pmu/bibtexParser.js";
 import { queryAll, querySelector } from "@pmu/miniquery.js";
 import { readJournalAbbreviations } from "@pmu/state.js";
+import { sourceError } from "@pmu/sources/base.js";
+import { getStorage } from "@pmu/data.js";
 
 export const flipAuthor = (author) => author.split(", ").reverse().join(" ");
 
 export const flipAndAuthors = (authors) =>
     authors.split(" and ").map(flipAuthor).join(" and ");
 
+// A successful response. No answer or an error status throws why (sourceError: an
+// agent's add reports it); a caller that can do without the answer catches it.
+export const fetchOk = async (url, options) => {
+    const response = await fetch(url, options).catch((error) => {
+        logError("fetch error:", error);
+        throw sourceError(0);
+    });
+    if (!response.ok) throw sourceError(response.status);
+    return response;
+};
+
+// a page's DOM, or fetchOk's error
 export const fetchDom = async (url) => {
-    const html = await fetch(url).then((response) =>
-        response.ok ? response.text() : "",
-    );
+    const html = await (await fetchOk(url)).text();
     return new DOMParser().parseFromString(html.replaceAll("\n", ""), "text/html");
 };
 
-export const fetchText = async (url) => {
-    try {
-        const response = await fetch(url);
-        const text = response.ok ? await response.text() : "";
-        return text.trim();
-    } catch (error) {
-        logError("fetchText error:", error);
-        return "";
-    }
-};
+// a page's trimmed text, or fetchOk's error
+export const fetchText = async (url) => (await (await fetchOk(url)).text()).trim();
 
+// {data, status} of a JSON answer ({} if it is not JSON), or fetchOk's error
 export const fetchJSON = async (url, options) => {
+    const response = await fetchOk(url, options);
     try {
-        const response = await fetch(url, options);
-        const status = response.status;
-        const data = response.ok ? await response.json() : null;
-        return { data, status };
+        return { data: await response.json(), status: response.status };
     } catch (error) {
         logError("fetchJSON error:", error);
         return {};
@@ -183,9 +186,32 @@ export const extractCrossrefData = (crossrefResponse) => {
     return { ...bibData, bibtex, venue };
 };
 
+const DEFAULT_CROSSREF_EMAIL = "schmidtv@mila.quebec";
+
+/**
+ * A plausible email: trimmed, one "@" with text on both sides, no space
+ * @param {string} email
+ * @returns {boolean}
+ */
+export const isValidContactEmail = (email) =>
+    typeof email === "string" && /^[^@\s]+@[^@\s]+$/.test(email.trim());
+
+/**
+ * The `mailto` value of every Crossref request (Crossref's polite pool, limited per
+ * email): the user's contact email (storage key `crossrefEmail`) when it is a plausible
+ * email, else the maintainer's.
+ * @returns {Promise<string>} URL-encoded, ready for `mailto=${...}`
+ */
+export const crossrefMailto = async () => {
+    const email = await getStorage("crossrefEmail").catch(() => undefined);
+    return encodeURIComponent(
+        isValidContactEmail(email) ? email.trim() : DEFAULT_CROSSREF_EMAIL,
+    );
+};
+
 export const fetchCrossRefDataForDoi = async (doi) => {
     const { data, status } = await fetchJSON(
-        `https://api.crossref.org/works/${doi}?mailto=schmidtv%40mila.quebec`,
+        `https://api.crossref.org/works/${doi}?mailto=${await crossrefMailto()}`,
     );
     return { data: extractCrossrefData(data), status };
 };

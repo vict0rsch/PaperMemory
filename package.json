@@ -7,6 +7,7 @@
         "browser": "npm run build:chrome && openBrowser=true node test/tmpBrowser.js",
         "build:chrome": "wxt build",
         "build:firefox": "wxt build --browser firefox",
+        "build:ext+agent": "npm run build && (cd agent && npm run build)",
         "build": "wxt build && wxt build --browser firefox",
         "dev:firefox": "wxt --browser firefox",
         "dev:watch": "WXT_NO_BROWSER=1 wxt",
@@ -22,9 +23,9 @@
         "submit": "npm run submit:chrome && npm run submit:firefox",
         "test:file": "node --import ./register.mjs ./node_modules/.bin/mocha --exit",
         "test": "node --import ./register.mjs ./node_modules/.bin/mocha test/test-*.js --exclude test/test-sync.js --exit",
-        "zip:chrome": "wxt zip",
-        "zip:firefox": "wxt zip --browser firefox",
-        "zip": "wxt zip && wxt zip --browser firefox"
+        "zip:chrome": "node scripts/refuse-agent-test-build.js && wxt zip",
+        "zip:firefox": "node scripts/refuse-agent-test-build.js && wxt zip --browser firefox",
+        "zip": "node scripts/refuse-agent-test-build.js && wxt zip && wxt zip --browser firefox"
     },
     "repository": {
         "type": "git",
@@ -37,8 +38,7 @@
     },
     "homepage": "https://github.com/vict0rsch/PaperMemory",
     "dependencies": {
-        "@octokit/request": "^10.0.16",
-        "jquery": "^4.0.0"
+        "@octokit/request": "^10.0.16"
     },
     "devDependencies": {
         "cloakbrowser": "^0.6.5",
