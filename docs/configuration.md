@@ -17,7 +17,7 @@ These shortcuts are set by your browser. The browser assigns the default keys on
 
 | Action           | Default keys                                                                 |
 | ---------------- | ---------------------------------------------------------------------------- |
-| Open the popup   | ++ctrl+shift+"E"++ (++cmd+shift+"E"++ on macOS, ++ctrl+shift+"M"++ on Linux) |
+| Open the popup   | ++ctrl+shift+"E"++ (++cmd+shift+"E"++ on macOS, ++ctrl+shift+"M"++ in Firefox on Linux) |
 | Parse this page  | ++ctrl+shift+"P"++                                                           |
 | Download the PDF | ++ctrl+shift+"S"++                                                           |
 | Default action   | ++alt+shift+"E"++                                                            |

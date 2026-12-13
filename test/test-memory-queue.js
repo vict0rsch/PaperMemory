@@ -81,13 +81,14 @@ const paper = (id, extra = {}) => ({
 });
 
 describe("Memory queue (memoryQueue.js)", function () {
-    let chrome, previous, q;
+    let chrome, previous, q, inContextBefore;
 
     beforeEach(() => {
         previous = global.chrome;
         chrome = makeChrome();
         global.chrome = chrome;
         q = PMUtils.memoryQueue;
+        inContextBefore = q.getInContextRuns(); // module-wide counter: other test files raise it
         delete globalThis.__PM_MEMORY_IN_CONTEXT__;
     });
     afterEach(() => {
@@ -132,7 +133,7 @@ describe("Memory queue (memoryQueue.js)", function () {
         expect(chrome.sent.length).toBe(3);
         expect(new Set(chrome.sent.map((m) => m.op.opId)).size).toBe(1);
         expect(chrome.store.papers.a.count).toBe(4);
-        expect(q.getInContextRuns()).toBe(0);
+        expect(q.getInContextRuns()).toBe(inContextBefore);
     });
 
     it("an operation id already applied is not applied again (reply lost, then retried)", async () => {
@@ -155,7 +156,7 @@ describe("Memory queue (memoryQueue.js)", function () {
         });
         expect(answer.ok).toBe(false);
         expect(chrome.store.papers.a.note).toBe("");
-        expect(q.getInContextRuns()).toBe(0);
+        expect(q.getInContextRuns()).toBe(inContextBefore);
     }).timeout(10000);
 
     it("merging a preprint into a stored published record keeps the user's data of both", async () => {

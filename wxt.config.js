@@ -69,7 +69,8 @@ export default defineConfig({
             _execute_action: {
                 suggested_key: {
                     default: "Ctrl+Shift+E",
-                    linux: "Ctrl+Shift+M",
+                    // Ctrl+Shift+M is Chrome's profile switcher on Linux; Ctrl+Shift+E is Firefox's Network panel
+                    ...(browser === "firefox" ? { linux: "Ctrl+Shift+M" } : {}),
                 },
                 description: "Open PaperMemory's Popup",
             },
