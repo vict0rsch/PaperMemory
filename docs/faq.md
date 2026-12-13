@@ -28,7 +28,7 @@ See [Preprint matching](features.md#preprint-matching). Ideas and contributions 
 
 ### Where does PaperMemory store my data?
 
-In your browser's extension storage. There is no PaperMemory account and no PaperMemory server. To move your Memory to another browser or computer, export it and import it from the [options page](configuration.md#import-export), or turn on [Gist sync](features.md#gist-sync).
+In your browser's extension storage. There is no PaperMemory account and no PaperMemory server. To move your Memory to another browser or computer, export it and import it from the [options page](configuration.md#data-management), or turn on [Gist sync](features.md#gist-sync).
 
 ### How can I export all or some papers?
 

@@ -177,7 +177,7 @@ Each paper can have one code link. Add it by hand when you edit a paper (++e++),
 
 - Copy one paper's BibTeX from the popup with ++b++ or its BibTeX button. ++m++ copies a Markdown link, ++h++ a rich link and ++c++ the URL.
 - In the [full-page Memory](getting-started.md#full-page-memory), select several papers to copy their BibTeX or download it as a `.bib` file.
-- On the [options page](configuration.md#import-export), export your whole Memory as BibTeX, or only the papers that have any or all of a set of tags, as `.bib` or `.json`.
+- On the [options page](configuration.md#data-management), export your whole Memory as BibTeX, or only the papers that have any or all of a set of tags, as `.bib` or `.json`.
 - [BibMatcher](getting-started.md#bibmatcher) takes a `.bib` file and proposes the published version of each preprint (arXiv, bioRxiv, medRxiv, ChemRxiv). You accept or reject every change, and your citation keys can be kept.
 
 ![Import and export on the options page](assets/options-data.png)
