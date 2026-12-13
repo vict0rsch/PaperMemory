@@ -1,288 +1,337 @@
-# Handoff: Cloudflare R2 as a sync backend for PaperMemory
+# Convergent sync on S3-compatible storage: implementation plan
 
-Status: ready for implementation · Author: Victor (with Claude) · Date: 2026-11-30
+> Status: READY for handoff after the Fable review of this plan and of ADR 0003.
+> Replaces the earlier R2-beside-Gist handoff that lived in this file (see git history).
 
-Read `AGENTS.md` and the `sync.js` section of `system-architecture.md` before starting.
-This plan follows `AGENTS.md` §4: numbered steps, each with a verification check.
+## Executor contract
 
----
+- Follow the PRs and steps top to bottom. Do only what each step says.
+- If a file, symbol or anchor is missing, a Verify fails, or an assumption is false: STOP at
+  that step and report. Do not improvise, substitute, or continue.
+- Make no decision that is not written here, in ADR 0003 or in `CONTEXT.md`. Do not commit,
+  push or open PRs unless the orchestrator tells you to.
 
-## 0. Context (read first)
+## Goal
 
-### Why
+One release in which every **Sync writer** merges with the convergent merge of
+`docs/adr/0003-convergent-sync-on-s3-compatible-storage.md`, syncs one gzipped file to an
+S3-compatible bucket the user brings (R2 documented by default), and Gist sync is gone.
+Built as five stacked PRs; nothing ships until PR 5 and the manual test pass.
 
-GitHub Gist sync is slow for large libraries (~1.5 MB uncompressed). The Gist API
-truncates file content above 1 MB, so every pull takes two requests: `GET /gists/:id`,
-then `raw_url`. R2 gives:
+## Assumptions & preconditions
 
-- free egress
-- an atomic compare-and-swap on writes (`If-Match`)
-- strong read-after-write consistency
-- encryption at rest by default
+- The maintainer has pushed local `agentic-integrations` (it is 28 commits ahead of
+  `origin`), the head of PR #366. Check: `git rev-list --count origin/agentic-integrations..agentic-integrations` → `0`.
+- Branch `agentic-backend` (research, ADR 0003, `CONTEXT.md`, this plan) is committed and
+  opened as a PR whose base is `agentic-integrations`. The stack is:
+  `agentic-integrations` (#366) ← `agentic-backend` ← `sync-1-model` ← `sync-2-ops` ←
+  `sync-3-transport` ← `sync-4-ui` ← `sync-5-docs`. Each PR's base is the previous branch.
+- `npm test` passes on `agentic-backend` before PR 1 starts.
+- Data version = the extension version as an int (`getManifestDataVersion`, `data.js`):
+  this release is **2.1.0 → 20100**.
 
-Users bring their own Cloudflare credentials, like the Gist PAT today.
+## Out of scope (do NOT touch)
 
-### How sync works today (verified in the code, 2026-11-30)
+- Client-side encryption, splitting the remote file, cloud-agent read access, any inbox.
+- Exposing reading signals to agents (research roadmap step 3) beyond `syncedAt`.
+- `agent/` package code, except what Step 3.5 names. The `agent-access-development` skill
+  applies to any change under Agent access.
+- Never issue an HTTP `DELETE` to a bucket, in code, tests or docs.
+- Never write a secret (access key id, secret access key, the old `syncPAT`) to logs,
+  errors, fixtures or docs; log `[REDACTED]`.
 
-- `src/shared/js/utils/sync.js`: Gist helpers (`getGist`, `getDataForGistFile`,
-  `updateGistFile`, …). `pushToRemote()` and `pullFromRemote()` send `writeSync` and
-  `pullSync` messages to the background.
-- `src/background/background.js`: `pushSyncPapers()` uploads the **whole** `papers`
-  object, stamped with `papers.__syncId = getIdentifier()`. `pullSyncPapers()`
-  downloads the whole object, and ignores it if `__syncId` equals the local device id
-  (echo suppression).
-- `pushToRemote()` is called after every storage write (`paper.js`, `popup.js`,
-  `fullMemory.js`, `options.js`).
-- A pull **replaces** local papers with remote papers (`initState({ papers: remotePapers })`).
-  Writes are last-writer-wins on the whole file, with no conflict detection. Today,
-  concurrent edits on two devices can silently lose data.
-- Sync setup lives in `src/options/options.js` (`setupSync`, `getSyncStrategy` with the
-  `remote-local` / `local-remote` / `merge` strategies, backups via `downloadTextFile`)
-  and `src/entrypoints/options/index.html`.
-- `wxt.config.js`: `host_permissions: ["*://*/*"]`. Firefox builds are MV2.
+## Context to read first
 
-### Scope of this handoff (v1)
+- `docs/adr/0003-convergent-sync-on-s3-compatible-storage.md` — every rule implemented here.
+- `CONTEXT.md` § Sync and § Agent access — the terms to use in code comments and docs.
+- `src/shared/js/utils/memoryQueue.js` — the single writer and its operations (`apply`).
+- `src/shared/js/utils/data.js` — `migrateData`, `validatePaper`, `getManifestDataVersion`.
+- `src/background/background.js` — `pullSyncPapers`, `pushSyncPapers`, `uploadMemory`, `initGist`.
+- `src/shared/js/utils/sync.js`, `src/options/syncSettings.js`, `src/options/io.js` (restore).
+- `src/background/agentAccess.js` — `answer`, `handleRequest`.
+- `system-architecture.md` § sync and § background.
 
-Add R2 as a **second backend** next to Gist. Keep the same full-snapshot model, with
-four improvements:
+## Data shapes (the decisions; use these names exactly)
 
-1. Gzip compression of the payload.
-2. Conditional GET (`If-None-Match`) so unchanged remotes cost one tiny `304`.
-3. Conditional PUT (`If-Match`) so a device never blindly overwrites another device's write.
-4. Coalescing of rapid successive pushes.
+Per paper (all times are epoch milliseconds, numbers):
 
-### Out of scope for v1 (do not implement)
-
-- Delta / per-paper sync, change logs, tombstones.
-- Client-side encryption. The pipeline must leave a slot for it (see §3.4).
-- Removing or refactoring Gist sync. Gist must keep working unchanged.
-- Upstash or any other backend.
-
----
-
-## 1. Decisions for Victor (answer before or during implementation)
-
-| # | Decision | Recommended | Alternative |
-|---|---|---|---|
-| D1 | What to do when a PUT gets `412 Precondition Failed` (another device wrote first) | **Pull the remote, union-merge with local using the existing `mergePapers({syncMerge: true})` logic, retry the PUT once.** Known limitation: a paper deleted on device A while device B edits can come back. | Abort the push, show a sync error, let the user resolve it through the options page. No silent merge, but sync stalls. |
-| D2 | Client-side encryption (AES-GCM, passphrase-derived key) | Separate follow-up PR. v1 keeps the slot in the pipeline. | Include in v1. |
-| D3 | Dependency for AWS SigV4 signing | **`aws4fetch`** (small, fetch + SubtleCrypto, documented by Cloudflare for R2). Pin an exact version. | Hand-written SigV4 (more code, more risk). |
-| D4 | Backend: R2 snapshot vs Upstash Redis with one key per paper | **R2 (decided).** Matches `research/agentic-research-backend.md`: bucket-scoped and prefix-scoped read-only temporary credentials fit a filtered, revocable agent view; SigV4 never sends the secret, while Upstash REST sends a bearer token on every request. Per-key Upstash mainly buys merge correctness, which tombstones (§7.2) give on R2 too, and pulls would need a per-paper change feed PM lacks. | Upstash, only if real delta sync (per-paper versions + change feed) is adopted later. |
-
-The rest of this plan assumes the **recommended** options.
-
----
-
-## 2. Hard rules
-
-1. **Never issue an HTTP `DELETE`** to R2, from code, tests or docs. The connection test
-   overwrites a fixed key instead of creating and deleting one.
-2. **Never remove the Gist code path**, and never change its behavior.
-3. **Never write secrets** (access key id, secret access key) to logs, the console,
-   error messages, test fixtures or docs. Log `[REDACTED]`, as `options.js` already does
-   for the PAT.
-4. Before any operation that overwrites **local** papers with remote data, keep the
-   existing backup behavior: `downloadTextFile(...)` in the options flows.
-5. Match existing code style. Make surgical edits only (`AGENTS.md` §3).
-
----
-
-## 3. Design
-
-### 3.1 Storage keys (`chrome.storage.local`)
-
-| Key | Type | Meaning |
-|---|---|---|
-| `syncBackend` | `"gist"` \| `"r2"` | Absent means `"gist"` (backward compatible). |
-| `syncState` | bool | Existing. Unchanged meaning: sync enabled. |
-| `r2Endpoint` | string | S3 API endpoint, e.g. `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`. Ask for the full URL, not the account id, so EU-jurisdiction endpoints also work. |
-| `r2Bucket` | string | Bucket name. |
-| `r2AccessKeyId` | string | Secret. Never log. |
-| `r2SecretAccessKey` | string | Secret. Never log. |
-| `r2ETag` | string | Last ETag this device read or wrote. Store it verbatim, quotes included. |
-
-### 3.2 Object layout in the bucket
-
-- Data: `papermemory/memory.json.gz`. Production only.
-- Tests (`syncTest` storage flag set, mirroring the Gist `TestsPaperMemorySync`):
-  `papermemory/tests-memory.json.gz`.
-- Connection test: `papermemory/connection-test.txt`. Each test overwrites it; it is
-  never deleted.
-
-### 3.3 Request URLs
-
-Use path style: `${r2Endpoint}/${r2Bucket}/${key}`. Sign every request with
-`new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto" })`.
-
-### 3.4 Payload pipeline
-
-```
-push: papers (object) → JSON.stringify → gzip (CompressionStream) → [future: encrypt] → PUT body
-pull: GET body → [future: decrypt] → gunzip (DecompressionStream) → JSON.parse → papers
+```js
+visits:     { "<writerId>": { h: 3, a: 1 }, legacy: { u: 12 } }  // h human, a agent, u unknown
+edited:     { note: 1733040000000, favorite: 1733040000000, ... }  // absent field ⇒ 0
+tagTimes:   { "review": [addMs, removeMs|0], ... }
+projectTimes: { "<projectHash>": [addMs, removeMs|0] }
+mergedIds:  { "<mergedAwayId>": { at: ms, visits: { /* same shape as visits */ } } }
 ```
 
-- Upload with `Content-Type: application/gzip`. **Do not** set
-  `Content-Encoding: gzip`, so that `fetch` never decompresses implicitly.
-- Keep the `__syncId` stamping exactly as in `pushSyncPapers()`.
+Derived on every write, never merged directly: `count` = sum of all counters in `visits` and
+in every `mergedIds[*].visits`; `tags` = sorted tags whose add > remove; `projectHashes` =
+same rule over `projectTimes`. Memory-level: `__deleted: { "<id>": { at: ms, by: "user" | "agent" } }`.
+`writerId` = `getIdentifier()` (`sync.js`, storage key `syncId`).
 
-### 3.5 Sync algorithm
+Last-edit-wins fields: every paper key except `id`, `visits`, `edited`, `tagTimes`,
+`projectTimes`, `mergedIds`, `count`, `tags`, `projectHashes`, `addDate` (earliest wins),
+`lastOpenDate` (latest wins), `provenance` (rule below). `favoriteDate` is stamped together
+with `favorite`. Tie on equal times: the value whose `JSON.stringify` sorts higher wins
+(deterministic on every **Sync writer**).
 
-**Pull** (`pullSyncPapers` when backend is `r2`):
+`provenance` merge: released on either side ⇒ released, keeping the earlier `releasedAt`;
+neither released ⇒ the one with the earlier `addedAt`.
 
-1. `GET` the data key with `If-None-Match: <r2ETag>` if `r2ETag` is set.
-2. `304`: return `null`-equivalent "no change". Local papers stay untouched.
-3. `404`: no remote yet. Return "no remote", as the Gist path does for a missing file.
-4. `200`: decode (§3.4) and store the response `ETag` in `r2ETag`. Then apply the
-   existing `__syncId` echo logic and return the papers, as the Gist path does.
-
-**Push** (`pushSyncPapers` when backend is `r2`):
-
-1. Encode the local papers (§3.4).
-2. `PUT` with `If-Match: <r2ETag>` if `r2ETag` is set. Otherwise use `If-None-Match: *`,
-   which only creates the object if it doesn't exist yet.
-3. `200`: store the response `ETag` in `r2ETag`.
-4. `412` (D1): pull without `If-None-Match`, union-merge remote into local with the merge
-   logic extracted in step 4, write the merged papers to storage, then retry the PUT
-   once with the new ETag. If it fails again, show the badge error and stop. Never loop.
-
-**Coalescing:** if a push is in flight when another `writeSync` arrives, set
-`pushPending = true`. When the in-flight push finishes, run exactly one more push.
-
-### 3.6 To verify at implementation time (assumptions, not facts)
-
-| # | Assumption | How to verify | Fallback if false |
-|---|---|---|---|
-| A1 | With `host_permissions: ["*://*/*"]`, fetch from the background (Chrome MV3 service worker, Firefox MV2 background page) is **not** subject to CORS, so no bucket CORS policy is needed. | Step 7 manual test on a bucket **without** a CORS policy, in both browsers. | Document a CORS policy in the user recipe, allowing the extension origin with `GET`, `PUT`, `HEAD` and exposing the `ETag` header. |
-| A2 | The response `ETag` header is readable by extension code. | Log `response.headers.get("ETag") !== null` (not the value) in step 7. | CORS `ExposeHeaders: ["ETag"]`, as for A1. |
-| A3 | R2 honors `If-None-Match` on GET (returns `304`). | Step 7. | Use `HEAD`, compare the ETag, then `GET` only if it changed. |
-| A4 | `CompressionStream` / `DecompressionStream` are available in all supported browser versions (Chrome ≥ 80, Firefox ≥ 113). | Check `wxt.config.js` / store minimum versions. | Bump the minimum version, or skip compression when unavailable (header flag). |
-
-Facts already checked in Cloudflare's docs: PutObject supports `If-Match` /
-`If-None-Match`, evaluated atomically; R2 is strongly consistent for read-after-write;
-objects are AES-256 encrypted at rest; egress is free; free tier is 10 GB storage,
-1M Class A ops and 10M Class B ops per month.
+Remote object: key `papermemory/memory.json.gz` (`papermemory/tests-memory.json.gz` when
+storage flag `syncTest` is set). Body = gzip of
+`JSON.stringify({ format: 1, writer: "<writerId>", memory: { ... } })`.
+Constant `SYNC_FORMAT = 1`. The `.json.gz` suffix is the encoding marker; `.enc` is reserved.
 
 ---
 
-## 4. Implementation steps
+## PR 1 — `sync-1-model`: convergent model, migration and merge (pure)
 
-Each step ends with a **Verify** check. Do not start a step until the previous one
-verifies.
+### Step 1.1 — Create `src/shared/js/utils/convergent.js`
+- Exports (pure, no storage, no `Date.now()` except where a `now` argument is passed):
+  `SYNC_FORMAT`, `toConvergentPaper(paper)`, `derivePaper(paper)`,
+  `mergePapersConvergent(a, b)`, `mergeMemories(local, remote)`,
+  `stampEdit(paper, fields, now)`, `stampTags(paper, { add = [], remove = [] }, now)`,
+  `stampProjects(paper, { add = [], remove = [] }, now)`, `stampVisit(paper, writerId, origin)`
+  (`origin` ∈ `"h" | "a"`), `recordDeletion(memory, id, by, now)`,
+  `absorbMerged(kept, mergedAway, now)`, `resolveMergedId(memory, id)`,
+  `stableStringify(value)` (JSON with object keys sorted, recursively).
+- `toConvergentPaper`: `count` → `visits.legacy.u`; each tag → `[0, 0]`; each project hash →
+  `[0, 0]`; `edited = {}`; `mergedIds = {}`. Deterministic.
+- `mergeMemories` rules (ADR 0003 decisions 2–8), in this order:
+  1. Union of paper ids and of `__deleted` (per id keep the later `at`; on equal `at`, `"user"` wins).
+  2. For a paper id listed in any present paper's `mergedIds`: never keep it as a paper; fold
+     it into that kept paper: tag/project times merged into the kept paper's, its `visits`
+     into `mergedIds[id].visits` by per-counter max, its `note` appended to the kept note
+     after `\n\n` only if its `edited.note` > `mergedIds[id].at` and the text is not already
+     contained. Metadata ignored.
+  3. Papers on both sides: `mergePapersConvergent`.
+  4. A paper with a `__deleted` entry stays deleted when its latest change time
+     (max of `edited` values, tag/project add or remove times, `Date.parse(lastOpenDate)`)
+     is ≤ the deletion `at`; else it is kept and the `__deleted` entry is removed. Exception:
+     `by: "agent"` never deletes a paper whose `provenance.releasedAt` is set on either side.
+  5. `mergedIds` maps union; `__notDuplicates` handled with `prunedNotDuplicates` as in
+     `syncSettings.js` `startSync`; `__dataVersion` = the higher of the two;
+     `__syncId` is never part of the Memory (strip it).
+  6. `derivePaper` on every resulting paper.
+- `absorbMerged(kept, mergedAway, now)`: what a local Possible duplicate merge does: add
+  `mergedAway.id` (and every id in `mergedAway.mergedIds`) to `kept.mergedIds` with `at: now`
+  and the merged-away paper's `visits`; union tag/project times; returns the kept paper.
+- Verify: file exists, `node --check` passes, no import of storage or `chrome`.
 
-**Step 1 — Add the dependency.**
-Run `npm install --save-exact aws4fetch`.
-*Verify:* `package.json` lists `aws4fetch` with an exact version (no `^`); `npm run build` succeeds.
+### Step 1.2 — Migration step `(m20100) convergent sync`
+- File: `data.js` `migrateData`. Add `if (currentVersion < 20100)` applying
+  `toConvergentPaper` to every paper. Replace the hard-coded `latestDataVersion = 10000` with
+  an exported `LATEST_DATA_VERSION = 20100` and use it in `memoryQueue.js` case `"migrate"`
+  (`>= 10000` today). Set `package.json` `version` to `2.1.0`.
+- Verify: `grep -n "10000" src/shared/js/utils/memoryQueue.js` → no gate on 10000 left.
 
-**Step 2 — Create `src/shared/js/utils/syncR2.js`** with exactly these exports:
+### Step 1.3 — `validatePaper` knows the new keys
+- File: `data.js` `validatePaper` `expectedKeys`: add `visits`, `edited`, `tagTimes`,
+  `projectTimes`, `mergedIds` as `type: "object"`, each with a default that calls
+  `toConvergentPaper` logic for that key (so a legacy paper gains them).
+- Verify: `npm test` passes.
 
-- `getR2Config()` → `{ endpoint, bucket, accessKeyId, secretAccessKey }` from storage, or `null` if any field is missing.
-- `encodePapers(papers)` → `Uint8Array` (stringify + gzip).
-- `decodePapers(bytes)` → object (gunzip + parse).
-- `r2Get({ key, etag })` → `{ status, etag, papers }`, `status` ∈ `200 | 304 | 404`.
-- `r2Put({ key, papers, etag })` → `{ status, etag }`, `status` ∈ `200 | 412`.
-- `r2TestConnection(config)` → `{ ok, error }`. PUT then GET `papermemory/connection-test.txt`, and compare the content. No DELETE.
-- `getR2DataKey()` → the data key, honoring `syncTest`.
-
-Throw on any other HTTP status. The error message carries the status and R2's error code
-from the XML body, **never** the request headers.
-*Verify:* the file lints; `grep -n "DELETE\|delete" src/shared/js/utils/syncR2.js` returns nothing.
-
-**Step 3 — Unit tests**: `test/test-syncR2.js` (mocha, matching existing test style). Mock `fetch`.
-
-- `decodePapers(await encodePapers(x))` deep-equals `x`, for a fixture of ≥ 1 MB.
-- `r2Get` sends `If-None-Match` only when an etag is given, and maps 200/304/404.
-- `r2Put` sends `If-Match` when an etag is given and `If-None-Match: *` otherwise, and maps 200/412.
-- No mocked request URL or header contains the secret access key (only the signature).
-
-*Verify:* `npm run test:file test/test-syncR2.js` passes.
-
-**Step 4 — Extract the merge logic.**
-Move the union-merge block of the `"merge"` branch in `options.js` (the loop that builds
-`mergedPapers` with `mergePapers({ ..., syncMerge: true })`) into an exported pure
-function `mergeSyncPapers(localPapers, remotePapers)` in `sync.js`. Make the options
-`"merge"` branch call it. Change no behavior.
-*Verify:* existing tests pass (`npm test`). A new unit test checks that the result keeps
-papers that exist on only one side, and that `__dataVersion = min(local, remote)`.
-
-**Step 5 — Branch the background on `syncBackend`.**
-In `background.js`, make `pushSyncPapers()` and `pullSyncPapers()` call the R2 path
-(§3.5) when `(await getStorage("syncBackend")) === "r2"`. Otherwise run the existing
-Gist code, untouched. Add the coalescing flag (§3.5). Make `initGist()` a no-op when the
-backend is `r2`.
-*Verify:* the diff of the Gist branches is empty except for indentation. A Gist sync
-smoke test (existing manual `test/test-sync.js`) still passes.
-
-**Step 6 — Options UI.**
-In `src/entrypoints/options/index.html` and `options.js` (`setupSync`):
-
-- Add a backend selector (GitHub Gist / Cloudflare R2), stored in `syncBackend`.
-- Add R2 fields: endpoint, bucket, access key id, secret access key (`type="password"`).
-- Add a **"Test connection"** button calling `r2TestConnection`. Show OK or the error
-  message, without secrets.
-- When enabling R2 sync with an existing remote object, reuse the existing
-  `showSyncWarning` / `getSyncStrategy` flow (`remote-local` / `local-remote` / `merge`),
-  including the backup downloads, with `r2Get` / `r2Put` instead of the Gist calls.
-- "Stop syncing" clears only `syncState` and the R2 secrets, as it does for the PAT. It
-  never touches the bucket.
-
-*Verify:* the manual run in step 7 covers this flow.
-
-**Step 7 — Manual end-to-end test** (two Chrome profiles + one Firefox profile, one real
-test bucket, `syncTest` enabled):
-
-1. Enter wrong credentials, then Test connection → clear error, no secret visible in the UI or console.
-2. Enter correct credentials → Test connection OK. Record A1/A2 results (bucket has **no** CORS policy).
-3. Profile 1: add a paper → the object appears in the bucket (`wrangler r2 object get <bucket>/papermemory/tests-memory.json.gz --file out.gz`, then `gunzip` and check the JSON).
-4. Profile 2: open the popup → the paper appears. Reopen → the network log shows a `304` with no body (A3).
-5. Go offline in profile 1, add paper X. Profile 2 adds paper Y. Bring profile 1 back online and trigger a push → `412`, merge, retry → both X and Y are on both profiles.
-6. Repeat steps 3–4 in Firefox (A4).
-7. Switch the backend back to Gist → Gist sync still works.
-
-*Verify:* every item passes. Note the results for A1–A4 in the PR description.
-
-**Step 8 — Docs.**
-
-- `system-architecture.md`: extend the `sync.js` section with the R2 backend, the object
-  layout, the ETag/412 behavior and the known limitation (deletes can come back on merge).
-- `docs/`: add a user recipe "Sync with Cloudflare R2" (see §5).
-
-*Verify:* `mkdocs build` (if used in CI) succeeds, and the recipe contains no real credentials.
+### Step 1.4 — Tests `test/test-convergent.js` (mocha, style of `test/test-memory-queue.js`)
+- Property tests over 200 seeded random pairs/triples of small Memories (fixed seed, no
+  library): `merge(a,b)` deep-equals `merge(b,a)`; `merge(merge(a,b),c)` deep-equals
+  `merge(a,merge(b,c))`; `merge(a,a)` deep-equals `a`; `merge(merge(a,b),b)` deep-equals `merge(a,b)`.
+- Scenario tests, one each: Q3 visits are not doubled by repeated merges; Q5 `review` removed
+  on A + `proj-x` added on B ⇒ both outcomes kept; Q6 deleted on A, untouched on B ⇒ deleted;
+  deleted on A, visited later on B ⇒ restored; Q7 agent deletion vs release on the other side
+  ⇒ paper kept and released; Q8 X merged into Y on A, X tagged on B ⇒ no X, tag on Y, note
+  appended once; Y later merged into Z ⇒ X resolves to Z.
+- Migration determinism: migrating the same legacy fixture twice gives identical
+  `JSON.stringify` output.
+- Verify: `npm run test:file test/test-convergent.js` passes; `npm test` passes.
 
 ---
 
-## 5. User setup recipe (for `docs/`, usable by a human or their coding agent)
+## PR 2 — `sync-2-ops`: every local write records the convergent data
 
-1. Create a Cloudflare account. Enabling R2 may require a payment method on file. The
-   free tier covers PaperMemory's usage.
-2. Create the bucket:
-   ```sh
-   npx wrangler login
-   npx wrangler r2 bucket create papermemory
-   ```
-3. In the dashboard, go to **R2 → Manage R2 API tokens → Create token**. Choose
-   permission **Object Read & Write**, scoped to the **papermemory bucket only**. Never
-   create an account-wide token for this: your Cloudflare account may also control
-   your domains and DNS.
-4. Copy the **S3 endpoint URL**, the **Access Key ID** and the **Secret Access Key**
-   directly into PaperMemory → Options → Sync → Cloudflare R2. Don't paste them into a
-   chat with an AI agent.
-5. Click **Test connection**, then **Start syncing**.
-6. *(Only if A1 turned out false)* apply the CORS policy:
-   `npx wrangler r2 bucket cors set papermemory --file cors.json`.
+### Step 2.1 — Stamp in the queue
+- File: `memoryQueue.js` `apply` (switch on `op.op`). The queue gets `writerId` once per
+  operation (await `getIdentifier()` before `apply`; pass via `ctx`) and `now = Date.now()`.
+  - `patch`, `merge` (non-agent), `addTags`, `removeTags`, `retag`, `release`, `create`:
+    call `stampEdit` / `stampTags` for exactly the fields or tags they change.
+  - `visit` and `merge` with `op.visit`: replace the body of local `visit()` with
+    `stampVisit(paper, writerId, op.agent ? "a" : "h")` then `derivePaper`; keep
+    `lastOpenDate` update.
+  - `addAgentFields`: tags via `stampTags`, project via `stampProjects`.
+  - `delete`: `recordDeletion(memory, id, "user", now)`. The agent deletion in
+    `agentAccess.js` (`delete papers[job.args.id]` inside its `change`) becomes
+    `recordDeletion(papers, job.args.id, "agent", Date.now())` followed by the delete.
+  - `mergeRecords` and the `merge` case's `fromId` branch: call `absorbMerged` before deleting
+    the other record; no `__deleted` entry for a merged-away id.
+  - Every case that writes ends with `derivePaper` on the touched papers.
+- Verify: `npm run test:file test/test-memory-queue.js` passes after Step 2.3.
+
+### Step 2.2 — Merged ids resolve locally
+- In `memoryQueue.js` cases `visit`, `patch`, `merge`, `addTags`, `removeTags`, `release`:
+  if `op.id` (or `op.paper.id`) is absent but `resolveMergedId(papers, id)` finds a kept
+  paper, apply the operation to the kept paper.
+- Verify: test in Step 2.3.
+
+### Step 2.3 — Restore as a queue operation
+- Add case `"restore"` (`op.memory` or `op.fromStaging`, as `replace`): for each local paper
+  not in the restored copy ⇒ `recordDeletion(…, "user", now)`; each restored paper ⇒ its
+  fields stamped `edited = now` for every last-edit-wins field, tag/project times `[now, 0]`
+  for present ones and `[old add, now]` for local-only ones; `visits` kept as the max of both.
+  Keep `recovery` behavior of `replace`.
+- `io.js` `restoreFromFile` calls `restore` instead of `replaceMemory`; its confirmation text
+  adds: `This also deletes, on every synced browser, the N papers added since this copy.`
+  (N computed before asking).
+- Tests in `test/test-memory-queue.js`: each stamped op; merged-id resolution; restore deletes
+  and stamps; `npm test` passes.
 
 ---
 
-## 6. Done criteria
+## PR 3 — `sync-3-transport`: S3 transport and sync loop
 
-- [ ] All steps verified. `npm test` and `test/test-syncR2.js` pass.
-- [ ] Gist sync behavior is unchanged (step 5 and step 7.7).
-- [ ] No HTTP `DELETE` anywhere in the R2 code path.
-- [ ] No secret in logs, errors, tests or docs (grep for `r2SecretAccessKey` usages: only storage reads and the `AwsClient` constructor).
-- [ ] A1–A4 results recorded in the PR.
-- [ ] D1–D3 choices recorded in the PR.
+### Step 3.1 — Dependency
+- `npm install --save-exact aws4fetch@1.0.20`. Verify: `package.json` has `"aws4fetch": "1.0.20"`.
 
-## 7. Follow-ups (separate PRs)
+### Step 3.2 — Create `src/shared/js/utils/syncS3.js`
+- Exports: `getS3Config()` → `{ endpoint, bucket, accessKeyId, secretAccessKey }` from
+  storage keys `s3Endpoint`, `s3Bucket`, `s3AccessKeyId`, `s3SecretAccessKey`, or `null`;
+  `getDataKey()`; `encodePayload(memory, writerId)` → `Uint8Array`;
+  `decodePayload(bytes)` → `{ format, writer, memory }`;
+  `s3Head({ key })` → `{ status, etag }`; `s3Get({ key, etag })` → `{ status: 200|304|404, etag, payload }`;
+  `s3Put({ key, bytes, etag })` → `{ status: 200|412, etag }`; `s3TestConnection(config)` →
+  `{ ok, error }` (PUT then GET `papermemory/connection-test.txt`, compare).
+- `AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto", retries: 0 })`.
+  URLs path-style `${endpoint}/${bucket}/${encodeURIComponent(segment)…}`.
+- `s3Put` sends `If-Match: <etag>` when given, else `If-None-Match: *`. A `412` is a normal
+  return. `501`/`400` answers to a conditional header ⇒ store `s3NoConditional = true` and
+  retry once without conditional headers (B2).
+- `s3Get` sends `If-None-Match` when given; if the provider answers `200` with the same ETag,
+  treat it as `304`.
+- Any other status throws `Error("S3 <status> <Code from XML body>")`; never headers.
+- `Content-Type: application/gzip`; never set `Content-Encoding`.
+- Verify: `grep -n "DELETE\|delete" src/shared/js/utils/syncS3.js` → nothing.
 
-1. Client-side encryption (D2), in the §3.4 slot.
-2. Tombstones (`deletedAt`) so merges no longer bring back deleted papers.
-3. Measure: compressed size of a real 1.5 MB Memory; cold and warm pull times for Gist and R2.
+### Step 3.3 — Sync loop in `background.js`
+- Replace `pullSyncPapers` / `pushSyncPapers` / `uploadMemory` bodies (keep their names and
+  the `report` contract) with one function `syncOnce()`:
+  1. `s3Get` with stored `s3ETag`. `304` ⇒ skip to 3. `404` ⇒ remote = empty Memory.
+  2. `payload.format > SYNC_FORMAT` ⇒ set storage `syncBlocked = "update"`, badge error,
+     stop (no merge, no push). Else migrate `payload.memory` in memory
+     (`migrateData(memory, LATEST_DATA_VERSION, false)`), then run a new queue op
+     `"mergeRemote"` (in `memoryQueue.js`: `mergeMemories(stored, remote)`, write only if
+     `stableStringify` changed). After a `200`, store `s3RemoteHash` = SHA-256 hex of
+     `stableStringify(remote memory)`.
+  3. If SHA-256 of `stableStringify(local Memory)` ≠ `s3RemoteHash` ⇒ `s3Put` with the
+     ETag; `412` ⇒ restart at 1 once; second `412` ⇒ badge error, stop. After a `200` put,
+     `s3RemoteHash` = the hash just pushed.
+  4. On success store `s3ETag`, `syncedAt` (ISO), and, after a push,
+     `syncSize = { gzipBytes, rawBytes, papers, at }`.
+- Pushes are batched: `writeSync` messages and the popup-disconnect push call
+  `scheduleSync()`: timer 5 s after the last call, never two `syncOnce` within 10 s, never two
+  concurrently (reuse the `uploading`/`nextUpload` pattern).
+- Pulls: `scheduleSync()` also from (a) `chrome.alarms` alarm `"papermemory-sync"` every
+  5 minutes while `syncState` is true, (b) existing page loads (`pullSync` message),
+  (c) `agentAccess.js` `handleRequest` when `syncedAt` is older than 30 s (not awaited).
+- `pullSync` answers keep `{ ok, papers }`; `sync.js` `pullFromRemote` must not call
+  `replacePapers` any more (the merge already wrote); it only refreshes state.
+- Remove `initGist` and `ensureGist` usage.
+- Verify: `npm test` passes.
+
+### Step 3.4 — Size watch data
+- After each successful push, if `syncSize.gzipBytes > 1_000_000` and
+  `gzipBytes > 1.5 × (syncSizeDismissed ?? 0)`, set storage `syncSizeWarning = true`.
+- Verify: unit test with a mocked `s3Put` in `test/test-syncS3.js`.
+
+### Step 3.5 — `syncedAt` in agent answers
+- `agentAccess.js` `handleRequest`: when `outcome.result` is a plain object, set
+  `outcome.result.syncedAt` to storage `syncedAt` or `null` (sync off). Follow the
+  `agent-access-development` skill; bump the agent package only if its tests require it.
+- Verify: `npm run test:file test/test-agent-access.js` passes; `cd agent && npm test` passes.
+
+### Step 3.6 — Tests `test/test-syncS3.js` (mock `fetch`)
+- Payload round trip on a ≥ 1 MB fixture; header rules of `s3Get`/`s3Put`; 200/304/404/412
+  mapping; B2 fallback; no request URL or header contains the secret access key;
+  `syncOnce` stops on `format: 2`; a `412` retries exactly once.
+- Verify: `npm run test:file test/test-syncS3.js` passes.
+
+---
+
+## PR 4 — `sync-4-ui`: options, popup, Gist removal
+
+### Step 4.1 — Options Sync section
+- `src/entrypoints/options/index.html` section `#sync` and `src/options/syncSettings.js`:
+  replace the PAT field with fields Endpoint URL, Bucket, Access key ID, Secret access key
+  (`type="password"`), buttons **Test connection** (`s3TestConnection`), **Start syncing**,
+  **Sync now**, **Stop syncing** (clears `syncState` and the four `s3*` credential keys and
+  `s3ETag`; never touches the bucket).
+- Status line under the buttons: `Synced copy: <size> compressed, <n> papers · last sync <time>`
+  from `syncSize` / `syncedAt`. When `syncBlocked === "update"`:
+  `Update PaperMemory on this browser to keep syncing: another browser uses a newer format.`
+- First sync with an existing remote: keep `showSyncWarning` / `getSyncStrategy`; "Merge
+  both" (default, first option) = normal `syncOnce`; "Use remote" / "Use mine" = queue op
+  `restore` from that side, then `syncOnce`. Each first downloads both backups as today.
+- Delete the `"merge"` branch's hand-written merge loop (now `mergeMemories`).
+
+### Step 4.2 — Gist removal
+- Delete the Gist functions of `sync.js` (`getPat`, `getGist`, `createGistWithFile`,
+  `getDataForGistFile`, `updateGistFile`, `deleteGist`, `measureCacheTime`) and their callers;
+  remove `@octokit/request` from `package.json`; delete `test/test-sync.js` and its
+  `--exclude` in the `test` script.
+- Migration of settings (in `background.js` startup, once): if `syncPAT` exists, remove it,
+  `gistId`-like keys, and set `syncState = false`, `syncMovedFromGist = true`.
+- When `syncMovedFromGist` is true, the Sync section shows:
+  `Gist sync was removed. Set up a bucket below to sync again; your Memory is unchanged and your old Gist is still on GitHub (you can delete it there).`
+- Verify: `grep -rn "gist\|octokit" src` → only that message and comments describing history.
+
+### Step 4.3 — Popup size banner
+- `src/popup/js/popup.js`: next to `showPairingBanner`, add `showSyncSizeBanner()` using the
+  same `pm-banner` markup, shown when `syncSizeWarning` is true. Text:
+  `Your Memory is getting large for sync (<size> compressed). Sync still works: please tell the maintainer so it keeps working as it grows.`
+  Actions: **Report** opens
+  `https://github.com/vict0rsch/PaperMemory/issues/new?title=Large%20synced%20Memory&body=<encoded>`
+  with body lines `gzip bytes`, `raw bytes`, `papers`, `extension version`, `browser`,
+  `provider: r2 | b2 | s3 | other` (host ends with `r2.cloudflarestorage.com` /
+  `backblazeb2.com` / `amazonaws.com`; never the endpoint itself);
+  **Dismiss** stores `syncSizeDismissed = gzipBytes`, `syncSizeWarning = false`. No badge.
+- Verify: `npm run test:file test/test-popup-paper-ui.js` passes; add one test that the banner
+  body contains no `s3Endpoint` value.
+
+---
+
+## PR 5 — `sync-5-docs`: docs and architecture
+
+- `docs/configuration.md` (sync section) — user recipe: R2 by default (wrangler bucket create,
+  **Object Read & Write** token scoped to that bucket only, never account-wide; paste the
+  values only into PaperMemory, never into an AI chat; Test connection; Start syncing);
+  B2 alternative with the mandatory "Keep only the last version" lifecycle rule; AWS S3 is
+  compatible but its free plan expires; restores delete newer papers everywhere; sync lag.
+- `docs/agents.md` and `agent/skills/papermemory/SKILL.md`: agents' view may lag by
+  `syncedAt`; a paper the user reviewed on another browser can never be deleted by an agent;
+  deleting is not final while another browser still visits the paper.
+- `docs/privacy-policy.md`: replace Gist wording with the user's bucket.
+- `system-architecture.md`: sync section, diagram node `Sync` → `syncS3.js` + `convergent.js`,
+  remove Gist from the Mermaid graph, document `__deleted`, `mergedIds`, the sync loop, the
+  alarm and the size watch.
+- Set ADR 0003 `status: accepted`.
+- Verify: `grep -rni "gist" docs system-architecture.md` → only the migration note;
+  `mkdocs build` succeeds if installed.
+
+---
+
+## Manual test (before release; two Chrome profiles + one Firefox profile, test bucket, `syncTest` on)
+
+1. Wrong credentials → Test connection shows an error; no secret in UI or console.
+2. Right credentials → OK. Record: does R2 answer the conditional GET with `304`? Was a
+   payment method required? (ADR 0003 open points.)
+3. Profile 1 adds a paper → `npx wrangler r2 object get <bucket>/papermemory/tests-memory.json.gz --file out.gz`, `gunzip`, the paper is there with `format: 1`.
+4. Profile 2: the paper appears within 5 minutes without opening anything; then via popup.
+5. Offline profile 1 tags X; profile 2 removes `review` from X and an agent attaches Y; online → both changes on all profiles, counts not doubled.
+6. Duplicate merge on profile 1 while profile 2 tags the merged-away paper → one paper, tag kept.
+7. Restore an older file on profile 1 → confirmation states the count; newer papers deleted on all profiles.
+8. Install the previous release on a profile with `syncPAT` → upgrade → token gone, notice shown, Memory unchanged.
+9. Firefox repeats 3–5.
+
+## Final acceptance check
+
+- `npm test` and `cd agent && npm test` pass; `npm run build` succeeds.
+- `grep -rn "DELETE" src/shared/js/utils/syncS3.js` → nothing; `grep -rn "s3SecretAccessKey" src`
+  → only storage reads/writes and the `AwsClient` constructor.
+- Every manual test item passes; the two R2 open points are recorded in the PR 5 description.
