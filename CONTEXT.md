@@ -73,7 +73,7 @@ _Avoid_: welcome page, onboarding
 ### Credentials
 
 **Credential**:
-A secret the user gives PaperMemory so it can authenticate to an outside service on their behalf: the GitHub token for Gist sync, a Semantic Scholar or OpenAlex API key. It stays in this browser profile and is sent only to its own service: never part of the **Memory**, an export, a backup or the Gist, and never readable by agents.
+A secret the user gives PaperMemory so it can authenticate to an outside service on their behalf: the GitHub token for Gist sync, the R2 access key id and secret for sync, a Semantic Scholar or OpenAlex API key. It stays in this browser profile and is sent only to its own service: never part of the **Memory**, an export, a backup or the remote copy, never shown back in its field, and never readable by agents or the ingest document.
 _Avoid_: secrets store, vault, token (except GitHub's own term)
 
 ### Agent access
@@ -158,6 +158,36 @@ _Avoid_: inbox, unread, pending
 The `to-delete` tag plus a reason appended to the note, which an agent applies instead of deleting a paper it may not delete: neither its **Own addition** nor a **Project addition** its client may delete.
 _Avoid_: delete request, trash
 
+### Sync
+
+**Sync writer**:
+One PaperMemory installation in one browser profile that pushes its **Memory** to the remote copy; the only kind of program that writes it.
+_Avoid_: device, client (a **Paired client** is an agent), agent
+
+**Visit**:
+One opening of a paper counted by a **Sync writer**, with its **Visit origin**; a paper's visit count is the total over all **Sync writers**.
+_Avoid_: read, view, open (as a count)
+
+**Visit origin**:
+Whether a **Visit** came from the user's browsing (human) or from an agent's **Attach** (agent); visits counted before origins existed have an unknown origin.
+_Avoid_: source (a **Source** is a publisher), provenance
+
+**Automated write**:
+A change to a paper that the user did not make: an agent's note line, tag, **Project tag** or **Deletion flag**, and the venue, year or BibTeX that PaperMemory fills in by itself. It never overrides an edit the user made that it had not seen: the user always wins.
+_Avoid_: system edit, background update
+
+**Deletion record**:
+What the **Memory** keeps of a deleted paper (its id, when it was deleted, and whether the user or an agent deleted it) so that no **Sync writer** brings it back. It is never removed. Only something the user does later (opening or editing the paper) brings back a paper the user deleted; an **Automated write** never does. Any later change brings back a paper an agent deleted, and an agent's deletion never removes a paper **Reviewed** on another **Sync writer**. A deletion counts as the user's when the user allowed it: an agent deleting a paper already **Reviewed**, or a **Project addition** its client may delete, deletes it for the user; only an agent's deletion of its unreviewed **Own addition** counts as the agent's.
+_Avoid_: tombstone, trash, **Deletion flag** (a request to delete, not a deletion)
+
+**Restore**:
+Making the **Memory** match a saved copy (a file), recorded as the user's edits and **Deletion records** dated at the restore, so it reaches every **Sync writer**; it deletes every paper of the **Memory** or of the remote copy that the saved copy lacks. A change made later on a **Sync writer** that had not seen the restore still syncs. The first sync of a **Sync writer** is never a Restore: it always merges.
+_Avoid_: import, rollback, replace
+
+**Merged id**:
+The id of a paper merged away as a **Possible duplicate**, which the kept paper lists from then on; merging is the user's deletion of the merged-away paper. On every **Sync writer**, a visit, a tag, a **Project** add or an **Attach** that reaches the merged id goes to the kept paper instead; its note and fields never do. An edit made on a **Sync writer** that had not seen the merge brings the merged-away paper back as a **Possible duplicate**. When two **Sync writers** merged the same papers differently, the earlier merge wins. A **Restore** of a copy taken before the merge undoes it.
+_Avoid_: alias, redirect, old id
+
 ## Relationships
 
 - A **Source** owns the logic to **Detect**, **Parse**, and convert between an **Abstract URL** and a **PDF URL** (`toAbs` / `toPDF`).
@@ -171,6 +201,9 @@ _Avoid_: delete request, trash
 - A revoked client's next call to that **Library** sends a new **Pairing request** at once (listing several connected **Libraries** only tells it); with a **Revoke record**, its agent is told that the user revoked it, and when.
 - Only a **Paired client** learns anything about what a **Library** holds, its number of papers included.
 - A **Project** is shared by every **Paired client** working in the same **Project folder** (same **Project tag**), but **Own additions** stay per client: another client in the same Project can only put a **Deletion flag**, unless the user lets that client delete the Project's **Project additions**.
+- Each **Library** is exactly one **Sync writer**; however many **Agent sessions** use it, they reach the remote copy only through that **Sync writer**. Agents without a **Library** (cloud agents) never write the remote **Memory**.
+- Merging a kept paper into another paper hands its **Merged ids** on; only a **Restore** undoes a merge.
+- A paper **Reviewed** on any **Sync writer** is **Reviewed** on all of them after sync, whatever the times: released **Provenance** is never restored. A paper that one **Sync writer** stored without **Provenance** (the user saved it) is **Reviewed** once merged with an agent's copy of it, and is no **Project addition**.
 - Merging a **Possible duplicate** keeps one paper with the tags, notes, **Projects** and visits of both; like any two stored papers merged into one, its **Provenance** is released and it is no **Project addition**: one of the two may be the user's.
 
 ## Example dialogue
@@ -193,4 +226,5 @@ _Avoid_: delete request, trash
 - "workspace", "repo" and "project root" were used for where an agent works — resolved: that is the **Project folder**; "repository" keeps its plain git meaning.
 - "not reviewed yet" could mean "has the **Review tag**" — resolved: the **full-page Memory**'s _Not reviewed yet_ filter lists the papers an agent added whose **Provenance** is not released (not **Reviewed** yet), whatever their tags; the **Review tag** is a tag like any other, and removing it is an edit.
 - "reviewed" was taken to include opening a paper — resolved: only an edit or _Mark as reviewed_ makes a paper **Reviewed**; a visit, or the paper's published version replacing its preprint, leaves it an **Own addition**.
+- "concurrency (multiple agents)" in sync — resolved: agents on one **Library** never conflict in sync, since their writes go through one **Sync writer**; sync concurrency means several **Sync writers**.
 - "the project's papers" could mean every paper with the **Project tag** — resolved: a client the user lets may delete only the **Project additions** of its **Project**; an **Attach** never makes a paper one, since any paper of the **Memory** can be attached: attaching then deleting would let an agent empty the Memory.
