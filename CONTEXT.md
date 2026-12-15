@@ -73,7 +73,7 @@ _Avoid_: welcome page, onboarding
 ### Credentials
 
 **Credential**:
-A secret the user gives PaperMemory so it can authenticate to an outside service on their behalf: the GitHub token for Gist sync, a Semantic Scholar or OpenAlex API key. It stays in this browser profile and is sent only to its own service: never part of the **Memory**, an export, a backup or the Gist, and never readable by agents.
+A secret the user gives PaperMemory so it can authenticate to an outside service on their behalf: the GitHub token for Gist sync, the R2 access key id and secret for sync, a Semantic Scholar or OpenAlex API key. It stays in this browser profile and is sent only to its own service: never part of the **Memory**, an export, a backup or the remote copy, never shown back in its field, and never readable by agents or the ingest document.
 _Avoid_: secrets store, vault, token (except GitHub's own term)
 
 ### Agent access
@@ -172,16 +172,20 @@ _Avoid_: read, view, open (as a count)
 Whether a **Visit** came from the user's browsing (human) or from an agent's **Attach** (agent); visits counted before origins existed have an unknown origin.
 _Avoid_: source (a **Source** is a publisher), provenance
 
+**Automated write**:
+A change to a paper that the user did not make: an agent's note line, tag, **Project tag** or **Deletion flag**, and the venue, year or BibTeX that PaperMemory fills in by itself. It never overrides an edit the user made that it had not seen: the user always wins.
+_Avoid_: system edit, background update
+
 **Deletion record**:
-What the **Memory** keeps of a deleted paper (its id, when it was deleted, and whether the user or an agent deleted it) so that no **Sync writer** brings it back; a later change to the paper on any **Sync writer** restores it, and an agent's deletion never removes a paper **Reviewed** on another **Sync writer**.
+What the **Memory** keeps of a deleted paper (its id, when it was deleted, and whether the user or an agent deleted it) so that no **Sync writer** brings it back. It is never removed. Only something the user does later (opening or editing the paper) brings back a paper the user deleted; an **Automated write** never does. Any later change brings back a paper an agent deleted, and an agent's deletion never removes a paper **Reviewed** on another **Sync writer**. A deletion counts as the user's when the user allowed it: an agent deleting a paper already **Reviewed**, or a **Project addition** its client may delete, deletes it for the user; only an agent's deletion of its unreviewed **Own addition** counts as the agent's.
 _Avoid_: tombstone, trash, **Deletion flag** (a request to delete, not a deletion)
 
 **Restore**:
-Making the **Memory** match a saved copy (a file, or one side at the first sync), recorded as the user's edits and **Deletion records** dated at the restore, so it reaches every **Sync writer**.
+Making the **Memory** match a saved copy (a file), recorded as the user's edits and **Deletion records** dated at the restore, so it reaches every **Sync writer**; it deletes every paper of the **Memory** or of the remote copy that the saved copy lacks. A change made later on a **Sync writer** that had not seen the restore still syncs. The first sync of a **Sync writer** is never a Restore: it always merges.
 _Avoid_: import, rollback, replace
 
 **Merged id**:
-The id of a paper merged away as a **Possible duplicate**, which the kept paper lists from then on; on every **Sync writer**, anything that reaches the merged id (a visit, an add, an **Attach**, a change synced from a writer that had not seen the merge) goes to the kept paper instead.
+The id of a paper merged away as a **Possible duplicate**, which the kept paper lists from then on; merging is the user's deletion of the merged-away paper. On every **Sync writer**, a visit, a tag, a **Project** add or an **Attach** that reaches the merged id goes to the kept paper instead; its note and fields never do. An edit made on a **Sync writer** that had not seen the merge brings the merged-away paper back as a **Possible duplicate**. When two **Sync writers** merged the same papers differently, the earlier merge wins. A **Restore** of a copy taken before the merge undoes it.
 _Avoid_: alias, redirect, old id
 
 ## Relationships
@@ -198,8 +202,8 @@ _Avoid_: alias, redirect, old id
 - Only a **Paired client** learns anything about what a **Library** holds, its number of papers included.
 - A **Project** is shared by every **Paired client** working in the same **Project folder** (same **Project tag**), but **Own additions** stay per client: another client in the same Project can only put a **Deletion flag**, unless the user lets that client delete the Project's **Project additions**.
 - Each **Library** is exactly one **Sync writer**; however many **Agent sessions** use it, they reach the remote copy only through that **Sync writer**. Agents without a **Library** (cloud agents) never write the remote **Memory**.
-- A kept paper's **Merged ids** are never removed, and merging it into another paper hands them on; a paper merged away is never restored while a paper listing its **Merged id** exists, and its later tags, **Projects**, **Visits** and note go to that paper (its note appended), never its metadata.
-- A paper **Reviewed** on any **Sync writer** is **Reviewed** on all of them after sync, whatever the times: released **Provenance** is never restored.
+- Merging a kept paper into another paper hands its **Merged ids** on; only a **Restore** undoes a merge.
+- A paper **Reviewed** on any **Sync writer** is **Reviewed** on all of them after sync, whatever the times: released **Provenance** is never restored. A paper that one **Sync writer** stored without **Provenance** (the user saved it) is **Reviewed** once merged with an agent's copy of it, and is no **Project addition**.
 - Merging a **Possible duplicate** keeps one paper with the tags, notes, **Projects** and visits of both; like any two stored papers merged into one, its **Provenance** is released and it is no **Project addition**: one of the two may be the user's.
 
 ## Example dialogue
